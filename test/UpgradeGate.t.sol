@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: MIT
+
+ // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
@@ -59,8 +60,6 @@ contract ReentrantAdmin {
         gate.executeUpgrade(id);
     }
 
-    // This function deliberately calls the gate as its admin address.
-    // During an upgrade, the reentrancy guard should reject this callback.
     function attemptReentry() external returns (bool success, bytes memory returnData) {
         return address(gate).call(abi.encodeCall(UpgradeGate.executeUpgrade, (proposalId)));
     }
@@ -317,6 +316,18 @@ contract UpgradeGateTest is Test {
         gate.approveUpgrade(proposalId);
     }
 
+    // NEW REGRESSION TEST
+    function testApprovedProposalCannotBeRejected() public {
+        uint256 proposalId = _proposeV2();
+
+        _approve(proposalId, reviewer1, reviewer2);
+
+        vm.prank(reviewer3);
+        vm.expectRevert(UpgradeGate.ProposalAlreadyApproved.selector);
+
+        gate.rejectUpgrade(proposalId);
+    }
+
     // ------------------------------------------------------------
     // Latest-approved-proposal policy
     // ------------------------------------------------------------
@@ -501,7 +512,6 @@ contract UpgradeGateTest is Test {
     // ------------------------------------------------------------
 
     function testMaliciousInitializerCannotReenterUpgradeGate() public {
-        // Deploy a separate gate whose admin is a contract.
         ReentrantAdmin controller = new ReentrantAdmin();
 
         address[3] memory reviewerList = [reviewer1, reviewer2, reviewer3];
@@ -510,37 +520,29 @@ contract UpgradeGateTest is Test {
 
         UpgradeGate controlledGate = UpgradeGate(controller.gateAddress());
 
-        // Deploy initial and malicious implementations.
         VaultV1 initialVault = new VaultV1();
         ReentrantVaultV2 maliciousVault = new ReentrantVaultV2();
 
-        // Configure the proxy through the contract admin.
         controller.configureProxy(address(initialVault), abi.encodeCall(VaultV1.initialize, (vaultOwner)));
 
-        // Propose an implementation whose initializer attempts reentry.
         uint256 proposalId = controller.proposeUpgrade(
             address(maliciousVault), abi.encodeCall(ReentrantVaultV2.initializeAttack, (address(controller)))
         );
 
-        // Obtain the required two reviewer approvals.
         vm.prank(reviewer1);
         controlledGate.approveUpgrade(proposalId);
 
         vm.prank(reviewer2);
         controlledGate.approveUpgrade(proposalId);
 
-        // Execute through the contract admin.
         controller.executeUpgrade(proposalId);
 
-        // Inspect the upgraded proxy.
         ReentrantVaultV2 upgradedVault = ReentrantVaultV2(controlledGate.proxy());
 
-        // The callback must have been rejected.
         assertTrue(upgradedVault.reentryBlocked());
 
         assertEq(bytes32(upgradedVault.reentryError()), bytes32(UpgradeGate.ReentrantCall.selector));
 
-        // The legitimate upgrade must still have completed.
         assertEq(UpgradeGateProxy(payable(controlledGate.proxy())).upgradeGateImplementation(), address(maliciousVault));
 
         assertEq(controlledGate.upgradeVersion(), 2);
