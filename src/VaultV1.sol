@@ -11,6 +11,7 @@ contract VaultV1 {
     error InvalidOwner();
     error NotOwner();
 
+    /// @custom:oz-upgrades-unsafe-allow constructor
     constructor() {
         // Locks initialization on the implementation contract.
         // Proxy storage remains uninitialized until initialize() is
