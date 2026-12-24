@@ -11,6 +11,13 @@ contract VaultV1 {
     error InvalidOwner();
     error NotOwner();
 
+    constructor() {
+        // Locks initialization on the implementation contract.
+        // Proxy storage remains uninitialized until initialize() is
+        // called through the proxy during deployment.
+        _initialized = true;
+    }
+
     modifier onlyOwner() {
         if (msg.sender != owner) {
             revert NotOwner();
