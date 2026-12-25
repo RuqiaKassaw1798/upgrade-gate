@@ -33,3 +33,6 @@ jobs:
 
       - name: Run Forge tests
         run: forge test -vvv
+
+      - name: Check storage layout and tests
+        run: make check

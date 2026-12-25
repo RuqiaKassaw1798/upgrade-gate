@@ -1,443 +1,285 @@
 # UpgradeGate
 
-**An upgrade authorization system for upgradeable smart contracts, requiring reviewer approval before an implementation can be changed.**
+**A reviewer-approved smart contract upgrade authorization system.**
 
-UpgradeGate is a Solidity smart contract system that adds an upgrade-specific review process to upgradeable contracts. Before an existing proxy can use a new implementation, at least two of three designated reviewer addresses must approve the exact proposed implementation.
+UpgradeGate is a Solidity smart contract upgrade authorization system that requires approval from multiple reviewers before an upgradeable contract can change its implementation.
 
-Each approval is bound to the implementation address, its deployed bytecode hash, and the initialization data. If the proposed implementation or initialization data changes, the proposal cannot be executed using the previous approvals.
+It uses a 2-of-3 reviewer approval model. Every approval is bound to the exact proposed implementation, its bytecode hash, and its initialization data.
 
-The project is built with Solidity, Foundry, and OpenZeppelin Contracts.
-
----
+> **Project status:** Educational security prototype. Not production-ready and not independently audited.
 
 ## Table of Contents
 
-- [Problem](#problem)
-- [How UpgradeGate Works](#how-upgradegate-works)
+- [Overview](#overview)
+- [Key Features](#key-features)
 - [Architecture](#architecture)
-- [Roles and Permissions](#roles-and-permissions)
+- [Upgrade Authorization Process](#upgrade-authorization-process)
 - [Proposal Lifecycle](#proposal-lifecycle)
-- [Approval and Cancellation Rules](#approval-and-cancellation-rules)
-- [Security Features](#security-features)
-- [Security Assumptions and Limitations](#security-assumptions-and-limitations)
-- [Technology Stack](#technology-stack)
+- [Security Design](#security-design)
+- [Security Limitations](#security-limitations)
 - [Project Structure](#project-structure)
 - [Requirements](#requirements)
 - [Installation](#installation)
-- [Running the Project](#running-the-project)
-- [Running the Demonstration](#running-the-demonstration)
+- [Running Tests](#running-tests)
 - [Storage Layout Validation](#storage-layout-validation)
-- [Testing](#testing)
-- [Development Status](#development-status)
+- [OpenZeppelin Upgrade Validation](#openzeppelin-upgrade-validation)
+- [Demonstration](#demonstration)
+- [Known Limitations](#known-limitations)
+- [Future Improvements](#future-improvements)
 - [License](#license)
 
----
+## Overview
 
-## Problem
+Upgradeable smart contracts allow developers to replace implementation logic while preserving the contract's existing state.
 
-Upgradeable smart contracts allow developers to replace implementation code while retaining the contract's address and stored state.
+However, an unauthorized or poorly reviewed implementation upgrade can introduce serious security risks.
 
-However, upgrade authority creates a significant trust assumption: whoever controls the upgrade mechanism may be able to change the code used by the contract.
+UpgradeGate addresses this problem by introducing a separate authorization layer between the administrator and the proxy's upgrade mechanism.
 
-A compromised or misused upgrade authority could introduce unintended or malicious behavior.
+The administrator proposes an implementation, but cannot execute it without approval from at least two of the three configured reviewer keys.
 
-UpgradeGate addresses this problem by requiring a separate review process before an implementation upgrade can be executed.
+The system records proposals, approvals, rejections, cancellations, and successful upgrades through on-chain events.
 
-It is designed to make upgrade authorization more deliberate, reviewable, and auditable.
+**Core principle:** An administrator may propose an upgrade, but reviewers must approve the exact proposed implementation before the upgrade can be executed through the gate.
 
-## How UpgradeGate Works
+## Key Features
 
-UpgradeGate uses three designated reviewer addresses and a two-out-of-three approval threshold.
-
-The process is:
-
-1. The admin proposes a new implementation.
-2. UpgradeGate records the implementation address and its deployed bytecode hash.
-3. UpgradeGate records the initialization data and its hash.
-4. Reviewers inspect the proposed upgrade independently.
-5. At least two of the three reviewers must approve the proposal.
-6. The admin can execute the upgrade only after the required approvals are obtained.
-7. UpgradeGate performs the proxy upgrade through its controlled `ProxyAdmin`.
-
-A proposal must still be valid when executed. It cannot be executed if it has been rejected, cancelled, superseded, already executed, or made stale by a previous upgrade.
-
-**Important:** Reviewer approval means the required reviewer addresses approved the recorded proposal. It does not prove that the implementation is secure or free from vulnerabilities.
+- Three separately configured reviewer keys.
+- 2-of-3 approval threshold.
+- Implementation address and bytecode hash binding.
+- Initialization data hash binding.
+- Explicit proposal IDs to prevent proposal substitution.
+- Proposal-specific approval and rejection tracking.
+- Two-reviewer rejection threshold.
+- Two-reviewer cancellation mechanism.
+- Latest-approved-proposal policy.
+- Stale proposal protection using upgrade version tracking.
+- Reentrancy protection around sensitive operations.
+- Atomic upgrade execution.
+- Event-based audit trail.
+- Storage layout validation tooling.
 
 ## Architecture
 
-UpgradeGate uses the OpenZeppelin Transparent Proxy architecture.
+UpgradeGate uses OpenZeppelin's Transparent Upgradeable Proxy architecture.
 
-A proxy is a permanent front door; the code behind it can be replaced.
-
-The proxy holds the contract's state and delegates function execution to its current implementation.
-
-UpgradeGate deploys and controls the proxy's `ProxyAdmin`. The `ProxyAdmin` owner is the UpgradeGate contract, not the admin's externally owned account.
-
-This means the admin cannot simply call the `ProxyAdmin` to bypass the approval process.
+```text
+                 Administrator
+                       |
+                       v
+                  UpgradeGate
+                       |
+             +---------+---------+
+             |                   |
+             v                   v
+       Proposal System      Reviewer System
+             |                   |
+             |              2-of-3 Approval
+             |                   |
+             +---------+---------+
+                       |
+                       v
+                  ProxyAdmin
+                       |
+                       v
+              Transparent Proxy
+                       |
+                       v
+               Implementation
+```
 
 ### Main components
 
-| Component | Responsibility |
-|---|---|
-| `UpgradeGate` | Manages proposals, reviewer approvals, cancellations, and authorized upgrades. |
-| `UpgradeGateProxy` | Extends the OpenZeppelin transparent proxy and exposes read-only proxy information. |
-| `VaultV1` | Initial implementation used to demonstrate proxy deployment and storage. |
-| `VaultV2` | New implementation used to demonstrate an approved upgrade and storage preservation. |
-| `ProxyAdmin` | Performs the implementation upgrade and is owned by UpgradeGate. |
+**UpgradeGate**
 
-### Upgrade flow
+The authorization contract. It manages proposals, reviewer decisions, version tracking, and execution authorization.
 
-```text
-                 Admin
-                   |
-                   | Proposes implementation
-                   v
-              UpgradeGate
-                   |
-                   | Records proposal
-                   | implementation address
-                   | bytecode hash
-                   | initialization data hash
-                   v
-             Three Reviewers
-                   |
-             2 of 3 approvals
-                   |
-                   v
-              UpgradeGate
-                   |
-                   | Authorized upgrade
-                   v
-               ProxyAdmin
-                   |
-                   v
-             Transparent Proxy
-                   |
-                   | Uses new implementation
-                   v
-               VaultV2
-```
+**UpgradeGateProxy**
 
-The proxy address and its stored state remain in place while the implementation changes.
+A TransparentUpgradeableProxy-based proxy that exposes read-only accessors for its actual ProxyAdmin and implementation addresses.
 
-## Roles and Permissions
+**ProxyAdmin**
 
-### Admin
+The OpenZeppelin administrative contract responsible for performing authorized implementation upgrades. Its owner is UpgradeGate rather than an externally owned account.
 
-The admin:
+**VaultV1 and VaultV2**
 
-- Deploys and configures the initial proxy.
-- Proposes new implementations.
-- Executes approved upgrades.
+Example implementations used to demonstrate upgrades and storage preservation.
 
-The admin cannot approve or reject proposals unless separately designated as a reviewer, which the constructor explicitly prevents.
+## Upgrade Authorization Process
 
-The admin cannot directly control the `ProxyAdmin` to bypass UpgradeGate.
+1. The administrator proposes a new implementation.
+2. UpgradeGate records the implementation address, bytecode hash, initialization data hash, and base version.
+3. Reviewers inspect the proposed implementation.
+4. Reviewers approve or reject the proposal using its explicit proposal ID.
+5. Two approvals make the proposal eligible for execution.
+6. The administrator executes the approved proposal.
+7. UpgradeGate performs the upgrade through ProxyAdmin.
+8. The proxy begins executing the new implementation while retaining its existing storage.
 
-### Reviewers
-
-There are three designated reviewer addresses.
-
-Reviewers can:
-
-- Approve proposals.
-- Reject proposals.
-- Vote to cancel proposals.
-
-Two approvals are required for a proposal to become approved.
-
-Two rejection votes make a proposal rejected.
-
-Two cancellation votes permanently cancel a proposal.
-
-The three reviewer addresses must be nonzero, unique, and different from the admin address.
-
-The contract verifies addresses and votes. It cannot prove that the addresses belong to three different people or organizations.
-
-### ProxyAdmin
-
-The `ProxyAdmin` is owned by UpgradeGate.
-
-It is responsible for performing the actual implementation change through OpenZeppelin's transparent proxy upgrade mechanism.
+Approvals are bound to a specific proposal. Changing the proposed implementation or initialization data cannot reuse approvals from an earlier proposal.
 
 ## Proposal Lifecycle
 
-Each proposal records:
+UpgradeGate supports the following proposal outcomes:
 
-- Proposal ID.
-- Proposed implementation address.
-- Implementation bytecode hash.
-- Initialization data hash.
-- Base upgrade version.
-- Approval count.
-- Rejection count.
-- Cancellation count.
-- Execution and terminal-state information.
+| State | Meaning |
+|---|---|
+| Pending | Waiting for reviewer decisions |
+| Approved | Received two approvals |
+| Rejected | Received two rejection votes |
+| Cancelled | Received two cancellation votes |
+| Expired | Superseded by a newer approved proposal |
+| Executed | Upgrade successfully completed |
 
 ### Latest-approved-proposal policy
 
-UpgradeGate tracks the latest approved proposal.
+A newer proposal does not immediately invalidate an older proposal.
 
-A newer proposal does not automatically invalidate an older proposal merely because it was created.
+An older approved proposal remains executable while a newer proposal is still pending or rejected.
 
-For example:
+However, when a newer proposal receives its second approval, the older approved proposal becomes expired.
 
-- Proposal V2 is approved but not executed.
-- The admin creates proposal V3.
-- While V3 is pending, V2 remains eligible for execution.
-- If V3 is rejected or cancelled before approval, V2 remains eligible.
-- If V3 reaches the approval threshold, V2 is superseded immediately.
-- If V3 is later cancelled, V2 does not become valid again.
-
-The admin must create a new proposal and obtain fresh approvals if the latest approved proposal is cancelled.
-
-This policy avoids invalidating an approved proposal simply because another proposal was submitted, while ensuring that a newer approved proposal takes precedence.
-
-### Version tracking
-
-Every proposal records the upgrade version that was current when it was created.
-
-The initial proxy configuration starts at version 1.
-
-After a successful upgrade, the version increments.
-
-A proposal based on an older version cannot be approved or executed after another upgrade has changed the current version.
-
-This prevents an outdated proposal from being executed against a newer implementation state.
-
-## Approval and Cancellation Rules
-
-| Action | Requirement |
-|---|---|
-| Approve proposal | One vote per reviewer per proposal |
-| Approve successfully | Two approvals |
-| Reject proposal | Two rejection votes |
-| Cancel proposal | Two cancellation votes |
-| Execute upgrade | Admin, two approvals, and all proposal validity checks |
-
-### Rejection
-
-Two rejection votes make a proposal terminally rejected.
-
-A rejected proposal cannot be executed or cancelled.
-
-A new attempt requires a new proposal.
+If the newer proposal is subsequently cancelled, the older expired proposal does not become valid again. The administrator must create a new proposal and obtain fresh approvals.
 
 ### Cancellation
 
-Any two designated reviewers can cancel an eligible proposal.
+Any two reviewers can permanently cancel an eligible proposal before execution.
 
-Cancellation is permanent.
+Cancellation is proposal-specific. A reviewer cannot cast multiple cancellation votes for the same proposal.
 
-A reviewer cannot cast more than one cancellation vote for the same proposal.
+An approved proposal can be cancelled, but it cannot be rejected after reaching the approval threshold.
 
-Cancellation votes are tracked separately from approval and rejection votes. A reviewer who has already approved or rejected a proposal may still participate in its cancellation process.
+## Security Design
 
-An executed, rejected, cancelled, or superseded proposal cannot be cancelled.
+### 1. Reviewer authorization
 
-## Security Features
+Only the three configured reviewer addresses can approve, reject, or cancel proposals.
 
-### 1. Two-out-of-three reviewer approval
+Two approvals are required before execution.
 
-A proposal requires at least two reviewer approvals before execution.
+### 2. Implementation binding
 
-### 2. Implementation-bound approvals
+Each proposal records:
 
-Each proposal records the implementation address and its deployed bytecode hash.
+- Implementation address.
+- Implementation bytecode hash.
+- Initialization data hash.
 
-If the implementation's code hash no longer matches the recorded hash, the proposal cannot be executed.
+This prevents approvals from being reused for a different implementation or initialization payload.
 
-This prevents approvals for one implementation from being reused for different deployed code at the same address.
+### 3. Explicit proposal IDs
 
-### 3. Initialization-data binding
+Reviewer functions require an explicit proposal ID.
 
-The proposal stores the initialization data and its hash.
+This prevents a reviewer from accidentally approving whichever proposal happens to be active when their transaction executes.
 
-This binds reviewer approval to the initialization operation that will be performed during the upgrade.
+### 4. Version tracking
 
-### 4. Explicit proposal IDs
+Each proposal records the upgrade version on which it was based.
 
-Reviewers must approve, reject, and cancel using an explicit proposal ID.
+After a successful upgrade, the version increments. Proposals based on an older version become stale and cannot execute.
 
-This avoids ambiguity that could arise if a reviewer intended to vote on one proposal but a newer proposal became active before the transaction was processed.
+### 5. Atomic execution
 
-### 5. Version-based stale proposal protection
-
-Each proposal records its base upgrade version.
-
-After an upgrade succeeds, proposals created against the previous version become stale and cannot be approved or executed.
-
-### 6. Controlled ProxyAdmin ownership
-
-The `ProxyAdmin` is owned by UpgradeGate.
-
-The admin and vault owner cannot directly use the `ProxyAdmin` to bypass the review process.
-
-### 7. Reentrancy protection
-
-Sensitive functions use a reentrancy guard.
-
-During upgrade execution, the proposal is marked executed and the version is incremented before the external upgrade call.
+The gate updates its execution state before calling the external upgrade mechanism.
 
 If the upgrade or initialization call reverts, the entire transaction reverts, including the state changes and emitted events.
 
-### 8. Event-based audit trail
+### 6. Proxy administration
 
-UpgradeGate emits events for important operations, including:
+The ProxyAdmin owner is UpgradeGate.
 
-- Initial proxy configuration.
-- Upgrade proposals.
-- Reviewer votes.
-- Proposal approvals.
-- Proposal rejections.
-- Cancellation votes.
-- Proposal cancellations.
-- Successful upgrade execution.
+The administrator and vault owner cannot directly execute upgrades through ProxyAdmin.
 
-These events provide an on-chain record of the upgrade authorization process.
+## Security Limitations
 
-## Security Assumptions and Limitations
+**Approved implementations are fully trusted.**
 
-UpgradeGate is an authorization mechanism, not an automated smart contract security auditor.
+UpgradeGate controls implementation changes through the ProxyAdmin authorization route. However, implementation code executes through `delegatecall` and can modify proxy storage, including the ERC1967 implementation slot.
 
-Its guarantees depend on the security of its implementation, the proxy architecture, and the operational security of its controlling keys.
+Consequently, a malicious or compromised approved implementation could include its own upgrade mechanism and replace the proxy's implementation without creating a new proposal or obtaining additional reviewer approvals.
 
-### Reviewer collusion or key compromise
+This means UpgradeGate does not guarantee that every implementation change passes through its approval process.
 
-If two reviewer keys are compromised or controlled by colluding parties, they can satisfy the approval threshold.
+Reviewers must inspect proposed implementations for unauthorized upgrade mechanisms before approving them.
 
-The two-out-of-three rule reduces dependence on a single reviewer but does not eliminate collusion or key-compromise risks.
+Other important limitations:
 
-### Admin key loss
+- The administrator and reviewer keys cannot currently be replaced.
+- Reviewer approvals do not expire.
+- The initial implementation is selected by the administrator without reviewer approval.
+- Storage compatibility validation is performed separately and is not enforced by UpgradeGate.
+- Two compromised or dishonest reviewers can approve a malicious implementation.
+- The system does not prove that approved code is safe.
+- The project has not undergone an independent security audit.
 
-Only the admin can create new proposals and execute upgrades.
-
-If the admin key is lost, new proposals cannot be created and approved upgrades cannot be executed.
-
-### Reviewer key loss
-
-If enough reviewer keys are lost, the required approval or cancellation thresholds may become impossible to reach.
-
-This can prevent future upgrades or cancellations.
-
-### Initial implementation trust
-
-The initial implementation is selected by the admin during proxy configuration.
-
-The initial implementation does not go through the subsequent two-out-of-three proposal approval process.
-
-The initial deployment therefore remains an important trust assumption.
-
-### Upgrade implementation safety
-
-Reviewer approval does not establish that the proposed implementation is safe.
-
-Reviewers should inspect implementation code, initialization logic, access control, external calls, and storage compatibility before approving.
-
-### Storage layout compatibility
-
-UpgradeGate does not automatically enforce storage layout compatibility.
-
-Storage layout must be checked separately before an upgrade is approved and executed.
-
-The repository includes both a basic storage-layout comparison script and an OpenZeppelin upgrade validation workflow.
-
-### Initialization safety
-
-Initialization functions can introduce security risks if they are incorrectly designed.
-
-Reviewers should inspect initialization logic and verify that the intended initialization data is correct.
-
-### No automatic recovery mechanism
-
-UpgradeGate does not provide automatic reviewer replacement, admin recovery, or emergency key rotation.
-
-Loss of required authorization keys can prevent future upgrades.
-
-### Not audited
-
-This project is an educational and experimental prototype.
-
-It has not undergone a professional independent security audit and should not be treated as production-ready financial infrastructure.
-
-## Technology Stack
-
-- Solidity `^0.8.24`
-- Foundry
-- OpenZeppelin Contracts `v5.7.0`
-- OpenZeppelin Contracts Upgradeable `v5.7.0`
-- OpenZeppelin Upgrades Core for storage-layout validation
+**This project demonstrates an upgrade authorization model. It should not be used to secure production assets.**
 
 ## Project Structure
 
 ```text
 upgrade-gate/
-│
 ├── src/
 │   ├── UpgradeGate.sol
 │   ├── UpgradeGateProxy.sol
 │   ├── VaultV1.sol
 │   ├── VaultV2.sol
 │   └── VaultV2Bad.sol
-│
 ├── test/
+│   ├── Probe.t.sol
 │   ├── UpgradeGate.t.sol
 │   ├── UpgradeGateSecurity.t.sol
-│   ├── Probe.t.sol
 │   └── Demo.t.sol
-│
 ├── scripts/
 │   └── check-storage-layout.sh
-│
+├── .github/
+│   └── workflows/
+│       └── test.yml
 ├── lib/
-│   ├── forge-std/
-│   ├── openzeppelin-contracts/
-│   └── openzeppelin-contracts-upgradeable/
-│
 ├── foundry.toml
 ├── Makefile
 └── README.md
 ```
 
-`VaultV2Bad.sol` is an intentionally incompatible implementation used to test the storage-layout validation workflow. It is not intended to be deployed.
-
 ## Requirements
 
-Install the following tools:
-
-- Git
-- Foundry
-- Node.js and npm (for OpenZeppelin Upgrades Core validation)
-
-Check your installations:
-
-```bash
-git --version
-forge --version
-node --version
-npm --version
-```
+- Linux or Windows with WSL.
+- Git.
+- Foundry (Forge).
+- Solidity compiler compatible with `^0.8.24`.
+- Node.js and npm (for OpenZeppelin validation).
+- Bash.
+- jq.
+- unzip and zip (for archive management).
 
 ## Installation
 
 Clone the repository:
 
 ```bash
-git clone <YOUR_REPOSITORY_URL>
+git clone --recursive https://github.com/RuqiaKassaw1798/upgrade-gate.git
 cd upgrade-gate
 ```
 
-Install the pinned OpenZeppelin dependencies:
+If submodules were not initialized during cloning:
+
+```bash
+git submodule update --init --recursive
+```
+
+Install the OpenZeppelin dependencies if setting up the project from scratch:
 
 ```bash
 forge install OpenZeppelin/openzeppelin-contracts@v5.7.0
 forge install OpenZeppelin/openzeppelin-contracts-upgradeable@v5.7.0
 ```
 
-Install Foundry's standard library if it is not already present:
+Install Foundry if it is not already installed:
 
 ```bash
-forge install foundry-rs/forge-std
+curl -L https://foundry.paradigm.xyz | bash
+foundryup
 ```
 
 Build the project:
@@ -446,230 +288,147 @@ Build the project:
 forge build
 ```
 
-The repository uses the following dependency remappings in `foundry.toml`:
+## Running Tests
 
-```toml
-[profile.default]
-src = "src"
-out = "out"
-libs = ["lib"]
-
-remappings = [
-    "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
-    "@openzeppelin/contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable/contracts/",
-]
-
-build_info = true
-extra_output = ["storageLayout"]
-```
-
-## Running the Project
-
-### Build
-
-```bash
-forge build
-```
-
-### Run all tests
+Run the complete test suite:
 
 ```bash
 forge test -vv
 ```
 
-### Run the demonstration test
+Run the demonstration test separately:
 
 ```bash
 forge test --match-path test/Demo.t.sol -vv
 ```
 
-### Run the storage-layout check
+Check formatting:
 
 ```bash
-./scripts/check-storage-layout.sh VaultV1 VaultV2
+forge fmt --check
 ```
 
-### Run the complete project check
+The project Makefile provides a combined verification command:
 
 ```bash
 make check
 ```
 
-The `make check` target runs:
+This runs:
 
 1. Solidity compilation.
-2. Storage-layout compatibility check.
-3. Foundry test suite.
-
-## Running the Demonstration
-
-UpgradeGate includes a runnable local demonstration in `test/Demo.t.sol`.
-
-The demonstration walks through the complete upgrade lifecycle:
-
-1. Deploy and configure a proxy using `VaultV1`.
-2. Store a value in the proxy.
-3. Have the admin propose `VaultV2`.
-4. Attempt execution with one reviewer approval and verify that it is rejected.
-5. Obtain a second reviewer approval and execute the upgrade.
-6. Verify that the proxy now uses `VaultV2`, the existing vault data is preserved, and the new V2 feature is initialized.
-
-Run it from the project root:
-
-```bash
-forge test --match-path test/Demo.t.sol -vv
-```
-
-### Demonstration result
-
-The demonstration has been run successfully.
-
-Verified behavior includes:
-
-- Initial proxy deployment.
-- Initial upgrade version of 1.
-- Storage of the value `12345`.
-- Rejection of execution with only one reviewer approval.
-- Successful execution after the second approval.
-- Upgrade version increment from 1 to 2.
-- Preservation of the stored value and vault owner.
-- Initialization of the V2 feature with the value `777`.
-
-The demonstration runs locally using Foundry. It does not require a public testnet or real funds.
+2. Storage layout compatibility checking.
+3. The complete Foundry test suite.
 
 ## Storage Layout Validation
 
 Upgradeable contracts must preserve storage compatibility between implementation versions.
 
-If storage variables are reordered, removed, or changed incompatibly, existing proxy storage may be interpreted incorrectly after an upgrade.
-
-This repository includes two validation approaches.
-
-### 1. Basic storage-layout comparison
-
-Run:
+The project includes a storage layout checking script:
 
 ```bash
 ./scripts/check-storage-layout.sh VaultV1 VaultV2
 ```
 
-Expected successful output:
+Expected result:
 
 ```text
 PASS: VaultV2 keeps the storage layout of VaultV1
 ```
 
-The repository also includes `VaultV2Bad.sol`, an intentionally incompatible implementation used to test the checker.
-
-Run:
+The intentionally incompatible `VaultV2Bad` implementation can be used to demonstrate detection of a storage layout change:
 
 ```bash
 ./scripts/check-storage-layout.sh VaultV1 VaultV2Bad
 ```
 
-The expected result is a failure because the test implementation changes the order of existing storage variables.
+Expected result:
 
-The script performs a basic comparison of storage entries. It is not a complete replacement for OpenZeppelin's upgrade validation and may not cover every complex storage structure or inheritance pattern.
+```text
+FAIL: VaultV2Bad changes the storage layout of VaultV1
+```
 
-### 2. OpenZeppelin upgrade validation
+The checker is a basic compatibility check. It is not a complete validator for every possible Solidity storage structure.
 
-The project also uses OpenZeppelin Upgrades Core for more comprehensive validation.
+## OpenZeppelin Upgrade Validation
 
-First, rebuild with build information and storage layout enabled:
+The project also uses OpenZeppelin's upgrade validation tooling.
+
+Build with storage layout output:
 
 ```bash
 forge clean
 forge build
 ```
 
-Then run:
+Run the pinned validator:
 
 ```bash
-npx @openzeppelin/upgrades-core validate out/build-info --contract VaultV2 --reference VaultV1
+npx @openzeppelin/upgrades-core@1.48.0 validate out/build-info --contract VaultV2 --reference VaultV1
 ```
 
-A successful validation reports that `VaultV2` is compatible with `VaultV1`.
+Expected result:
 
-**Important:** Storage-layout validation is a separate development-time check. UpgradeGate does not automatically run or enforce this validation when reviewers approve or execute a proposal.
-
-Reviewers and developers must perform the validation before authorizing an upgrade.
-
-## Testing
-
-The Foundry tests cover the main functionality and security properties of UpgradeGate.
-
-Test coverage includes:
-
-- Initial proxy configuration.
-- Prevention of repeated proxy configuration.
-- Admin access restrictions.
-- Reviewer validation.
-- Approval threshold enforcement.
-- Duplicate vote prevention.
-- Proposal rejection.
-- Proposal cancellation.
-- Latest-approved-proposal behavior.
-- Stale proposal protection.
-- Explicit proposal ID handling.
-- Implementation code hash validation.
-- ProxyAdmin ownership.
-- Prevention of direct unauthorized upgrades.
-- Storage preservation.
-- Upgrade initialization.
-- Atomic rollback when initialization fails.
-- Reentrancy protection.
-- The complete local upgrade demonstration.
-
-Run the complete suite:
-
-```bash
-forge test -vv
+```text
+SUCCESS
 ```
 
-Run a specific test file:
+This validation is performed separately from the on-chain authorization mechanism.
 
-```bash
-forge test --match-path test/UpgradeGate.t.sol -vv
-```
+## Demonstration
 
-```bash
-forge test --match-path test/UpgradeGateSecurity.t.sol -vv
-```
+The demonstration test walks through a complete upgrade:
 
-```bash
-forge test --match-path test/Probe.t.sol -vv
-```
+1. Deploy VaultV1 behind the proxy.
+2. Store a value in VaultV1.
+3. Propose VaultV2.
+4. Obtain the first reviewer approval.
+5. Verify that execution fails with only one approval.
+6. Obtain the second reviewer approval.
+7. Execute the upgrade.
+8. Verify that the original stored value and owner are preserved.
+9. Verify that the V2 feature is initialized.
+
+Run:
 
 ```bash
 forge test --match-path test/Demo.t.sol -vv
 ```
 
-## Development Status
+## Known Limitations
 
-UpgradeGate is an educational smart contract prototype.
+UpgradeGate is an educational prototype, not a production governance system.
 
-Implemented functionality includes:
+It does not currently provide:
 
-- Transparent proxy deployment.
-- UpgradeGate-controlled ProxyAdmin ownership.
-- Three designated reviewer addresses.
-- Two-out-of-three approval threshold.
-- Proposal-specific approval and rejection.
-- Proposal cancellation by two reviewers.
-- Implementation and initialization-data binding.
-- Latest-approved-proposal tracking.
-- Upgrade version tracking.
-- Reentrancy protection.
-- Upgrade execution through ProxyAdmin.
-- Event-based audit trail.
-- Foundry unit and security tests.
-- Local end-to-end demonstration.
-- Storage-layout validation scripts and OpenZeppelin validation.
+- Reviewer or administrator key rotation.
+- Approval expiration or time locks.
+- Automatic storage layout enforcement.
+- Protection against malicious behavior inside approved implementation code.
+- Independent security audit assurance.
+- Automated deployment scripts.
 
-The project is not independently audited and is not presented as production-ready.
+## Future Improvements
+
+Possible future work includes:
+
+- Reviewer and administrator key rotation.
+- Time-based approval expiration.
+- Stronger protection against implementation-level upgrade bypasses.
+- Automated storage layout validation in CI.
+- Deployment and verification scripts.
+- Independent security auditing.
 
 ## License
 
-The source files use the MIT SPDX license identifier.
+This project is intended to be released under the MIT License.
 
-See the repository's `LICENSE` file for the applicable license terms.
+See the `LICENSE` file in the repository.
+
+---
+
+**Repository:** https://github.com/RuqiaKassaw1798/upgrade-gate
+
+**Project:** UpgradeGate
+
+**Status:** Educational security prototype
