@@ -177,6 +177,14 @@ contract UpgradeGate {
         return false;
     }
 
+    // An EIP-7702 account holds 23 bytes: 0xef0100 + a target address.
+    // Its key holder can change the target later, so reject it.
+    function _isDelegatedAccount(address account) internal view returns (bool) {
+        bytes memory code = account.code;
+
+        return code.length == 23 && code[0] == 0xef && code[1] == 0x01 && code[2] == 0x00;
+    }
+
     // ------------------------------------------------------------
     // Initial proxy configuration
     // ------------------------------------------------------------
@@ -186,7 +194,10 @@ contract UpgradeGate {
             revert ProxyAlreadyConfigured();
         }
 
-        if (initialImplementation == address(0) || initialImplementation.code.length == 0) {
+        if (
+            initialImplementation == address(0) || initialImplementation.code.length == 0
+                || _isDelegatedAccount(initialImplementation)
+        ) {
             revert InvalidImplementation();
         }
 
@@ -229,7 +240,7 @@ contract UpgradeGate {
             revert ProxyNotConfigured();
         }
 
-        if (implementation == address(0) || implementation.code.length == 0) {
+        if (implementation == address(0) || implementation.code.length == 0 || _isDelegatedAccount(implementation)) {
             revert InvalidImplementation();
         }
 
