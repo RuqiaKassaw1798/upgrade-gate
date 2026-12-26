@@ -67,10 +67,7 @@ contract UpgradeGate {
     error ReentrantCall();
 
     event ProxyConfigured(
-        address indexed proxy,
-        address indexed proxyAdmin,
-        address indexed initialImplementation,
-        uint256 initialVersion
+        address indexed proxy, address indexed proxyAdmin, address indexed initialImplementation, uint256 initialVersion
     );
 
     event UpgradeProposed(
@@ -87,11 +84,7 @@ contract UpgradeGate {
     event CancellationVoteCast(uint256 indexed proposalId, address indexed reviewer);
     event ProposalCancelled(uint256 indexed proposalId);
 
-    event UpgradeExecuted(
-        uint256 indexed proposalId,
-        address indexed implementation,
-        uint256 newVersion
-    );
+    event UpgradeExecuted(uint256 indexed proposalId, address indexed implementation, uint256 newVersion);
 
     modifier onlyAdmin() {
         if (msg.sender != admin) revert OnlyAdmin();
@@ -144,21 +137,14 @@ contract UpgradeGate {
     function _isDelegatedAccount(address account) internal view returns (bool) {
         bytes memory code = account.code;
 
-        return code.length == 23
-            && code[0] == 0xef
-            && code[1] == 0x01
-            && code[2] == 0x00;
+        return code.length == 23 && code[0] == 0xef && code[1] == 0x01 && code[2] == 0x00;
     }
 
-    function configureProxy(
-        address initialImplementation,
-        bytes calldata initialData
-    ) external onlyAdmin nonReentrant {
+    function configureProxy(address initialImplementation, bytes calldata initialData) external onlyAdmin nonReentrant {
         if (proxy != address(0)) revert ProxyAlreadyConfigured();
 
         if (
-            initialImplementation == address(0)
-                || initialImplementation.code.length == 0
+            initialImplementation == address(0) || initialImplementation.code.length == 0
                 || _isDelegatedAccount(initialImplementation)
         ) {
             revert InvalidImplementation();
@@ -166,11 +152,7 @@ contract UpgradeGate {
 
         if (initialData.length == 0) revert EmptyInitializationData();
 
-        UpgradeGateProxy deployedProxy = new UpgradeGateProxy(
-            initialImplementation,
-            address(this),
-            initialData
-        );
+        UpgradeGateProxy deployedProxy = new UpgradeGateProxy(initialImplementation, address(this), initialData);
 
         address deployedProxyAdmin = deployedProxy.upgradeGateProxyAdmin();
 
@@ -182,25 +164,18 @@ contract UpgradeGate {
         proxyAdmin = deployedProxyAdmin;
         upgradeVersion = 1;
 
-        emit ProxyConfigured(
-            proxy,
-            proxyAdmin,
-            initialImplementation,
-            upgradeVersion
-        );
+        emit ProxyConfigured(proxy, proxyAdmin, initialImplementation, upgradeVersion);
     }
 
-    function proposeUpgrade(
-        address implementation,
-        bytes calldata initData
-    ) external onlyAdmin nonReentrant returns (uint256 proposalId) {
+    function proposeUpgrade(address implementation, bytes calldata initData)
+        external
+        onlyAdmin
+        nonReentrant
+        returns (uint256 proposalId)
+    {
         if (proxy == address(0)) revert ProxyNotConfigured();
 
-        if (
-            implementation == address(0)
-                || implementation.code.length == 0
-                || _isDelegatedAccount(implementation)
-        ) {
+        if (implementation == address(0) || implementation.code.length == 0 || _isDelegatedAccount(implementation)) {
             revert InvalidImplementation();
         }
 
@@ -226,20 +201,10 @@ contract UpgradeGate {
 
         proposalInitData[proposalId] = initData;
 
-        emit UpgradeProposed(
-            proposalId,
-            implementation,
-            codeHash,
-            dataHash,
-            upgradeVersion
-        );
+        emit UpgradeProposed(proposalId, implementation, codeHash, dataHash, upgradeVersion);
     }
 
-    function approveUpgrade(uint256 proposalId)
-        external
-        onlyReviewer
-        nonReentrant
-    {
+    function approveUpgrade(uint256 proposalId) external onlyReviewer nonReentrant {
         Proposal storage proposal = _getProposal(proposalId);
 
         _requireReviewable(proposalId, proposal);
@@ -268,11 +233,7 @@ contract UpgradeGate {
         }
     }
 
-    function rejectUpgrade(uint256 proposalId)
-        external
-        onlyReviewer
-        nonReentrant
-    {
+    function rejectUpgrade(uint256 proposalId) external onlyReviewer nonReentrant {
         Proposal storage proposal = _getProposal(proposalId);
 
         _requireReviewable(proposalId, proposal);
@@ -298,11 +259,7 @@ contract UpgradeGate {
         }
     }
 
-    function cancelUpgrade(uint256 proposalId)
-        external
-        onlyReviewer
-        nonReentrant
-    {
+    function cancelUpgrade(uint256 proposalId) external onlyReviewer nonReentrant {
         Proposal storage proposal = _getProposal(proposalId);
 
         _requireReviewable(proposalId, proposal);
@@ -322,11 +279,7 @@ contract UpgradeGate {
         }
     }
 
-    function executeUpgrade(uint256 proposalId)
-        external
-        onlyAdmin
-        nonReentrant
-    {
+    function executeUpgrade(uint256 proposalId) external onlyAdmin nonReentrant {
         if (proxy == address(0)) revert ProxyNotConfigured();
 
         Proposal storage proposal = _getProposal(proposalId);
@@ -352,24 +305,13 @@ contract UpgradeGate {
         proposal.executed = true;
         upgradeVersion++;
 
-        emit UpgradeExecuted(
-            proposalId,
-            proposal.implementation,
-            upgradeVersion
-        );
+        emit UpgradeExecuted(proposalId, proposal.implementation, upgradeVersion);
 
-        ProxyAdmin(proxyAdmin).upgradeAndCall(
-            ITransparentUpgradeableProxy(proxy),
-            proposal.implementation,
-            proposalInitData[proposalId]
-        );
+        ProxyAdmin(proxyAdmin)
+            .upgradeAndCall(ITransparentUpgradeableProxy(proxy), proposal.implementation, proposalInitData[proposalId]);
     }
 
-    function _getProposal(uint256 proposalId)
-        internal
-        view
-        returns (Proposal storage proposal)
-    {
+    function _getProposal(uint256 proposalId) internal view returns (Proposal storage proposal) {
         proposal = proposals[proposalId];
 
         if (proposal.implementation == address(0)) {
@@ -377,10 +319,7 @@ contract UpgradeGate {
         }
     }
 
-    function _requireReviewable(
-        uint256 proposalId,
-        Proposal storage proposal
-    ) internal view {
+    function _requireReviewable(uint256 proposalId, Proposal storage proposal) internal view {
         if (proposal.executed) revert AlreadyExecuted();
         if (proposal.cancelled) revert AlreadyCancelled();
         if (proposal.rejected) revert AlreadyRejected();
@@ -389,35 +328,22 @@ contract UpgradeGate {
             revert StaleProposal();
         }
 
-        if (
-            latestApprovedProposalId != 0
-                && proposalId < latestApprovedProposalId
-        ) {
+        if (latestApprovedProposalId != 0 && proposalId < latestApprovedProposalId) {
             revert ProposalSuperseded();
         }
     }
 
-    function _checkProposalIntegrity(
-        uint256 proposalId,
-        Proposal storage proposal
-    ) internal view {
+    function _checkProposalIntegrity(uint256 proposalId, Proposal storage proposal) internal view {
         if (proposal.implementation.codehash != proposal.implementationCodeHash) {
             revert InvalidImplementation();
         }
 
-        if (
-            keccak256(proposalInitData[proposalId])
-                != proposal.initDataHash
-        ) {
+        if (keccak256(proposalInitData[proposalId]) != proposal.initDataHash) {
             revert EmptyInitializationData();
         }
     }
 
-    function isProposalExecuted(uint256 proposalId)
-        external
-        view
-        returns (bool)
-    {
+    function isProposalExecuted(uint256 proposalId) external view returns (bool) {
         return proposals[proposalId].executed;
     }
 }

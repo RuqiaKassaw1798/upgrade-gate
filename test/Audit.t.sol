@@ -33,10 +33,7 @@ contract AuditTest is Test {
     function testCannotProposeDelegatedAccount() public {
         UpgradeGate gate = new UpgradeGate([r1, r2, makeAddr("r3")]);
 
-        gate.configureProxy(
-            address(new VaultV1()),
-            abi.encodeCall(VaultV1.initialize, (address(this)))
-        );
+        gate.configureProxy(address(new VaultV1()), abi.encodeCall(VaultV1.initialize, (address(this))));
 
         address eoa = _delegatedAccount();
 
@@ -49,10 +46,7 @@ contract AuditTest is Test {
         address eoa = _delegatedAccount();
 
         vm.expectRevert(UpgradeGate.InvalidImplementation.selector);
-        gate.configureProxy(
-            eoa,
-            abi.encodeCall(Harmless.ping, ())
-        );
+        gate.configureProxy(eoa, abi.encodeCall(Harmless.ping, ()));
     }
 
     function _delegatedAccount() internal returns (address) {
@@ -66,10 +60,7 @@ contract AuditTest is Test {
     function testProbe_UnreviewedV1BypassesReviewers() public {
         UpgradeGate gate = new UpgradeGate([r1, r2, makeAddr("r3")]);
 
-        gate.configureProxy(
-            address(new BackdoorV1()),
-            abi.encodeCall(VaultV1.initialize, (address(this)))
-        );
+        gate.configureProxy(address(new BackdoorV1()), abi.encodeCall(VaultV1.initialize, (address(this))));
 
         address next = address(new Swapped());
 

@@ -8,15 +8,10 @@ import {VaultV2} from "../src/VaultV2.sol";
 
 contract Deploy is Script {
     function run() external {
-        uint256 adminPrivateKey = uint256(
-            vm.envBytes32("ADMIN_PRIVATE_KEY")
-        );
+        uint256 adminPrivateKey = uint256(vm.envBytes32("ADMIN_PRIVATE_KEY"));
 
-        address[3] memory reviewers = [
-            vm.envAddress("REVIEWER1"),
-            vm.envAddress("REVIEWER2"),
-            vm.envAddress("REVIEWER3")
-        ];
+        address[3] memory reviewers =
+            [vm.envAddress("REVIEWER1"), vm.envAddress("REVIEWER2"), vm.envAddress("REVIEWER3")];
 
         address vaultOwner = vm.envAddress("VAULT_OWNER");
 
@@ -27,10 +22,7 @@ contract Deploy is Script {
         VaultV1 implementationV1 = new VaultV1();
         VaultV2 implementationV2 = new VaultV2();
 
-        gate.configureProxy(
-            address(implementationV1),
-            abi.encodeCall(VaultV1.initialize, (vaultOwner))
-        );
+        gate.configureProxy(address(implementationV1), abi.encodeCall(VaultV1.initialize, (vaultOwner)));
 
         vm.stopBroadcast();
 

@@ -5,17 +5,9 @@ import {TransparentUpgradeableProxy} from "@openzeppelin/contracts/proxy/transpa
 import {ERC1967Utils} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Utils.sol";
 
 contract UpgradeGateProxy is TransparentUpgradeableProxy {
-    constructor(
-        address implementation,
-        address initialOwner,
-        bytes memory initializationData
-    )
+    constructor(address implementation, address initialOwner, bytes memory initializationData)
         payable
-        TransparentUpgradeableProxy(
-            implementation,
-            initialOwner,
-            initializationData
-        )
+        TransparentUpgradeableProxy(implementation, initialOwner, initializationData)
     {}
 
     function upgradeGateProxyAdmin() external view returns (address) {

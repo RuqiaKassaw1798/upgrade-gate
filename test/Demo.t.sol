@@ -26,21 +26,14 @@ contract DemoTest is Test {
         reviewer3 = makeAddr("reviewer3");
         vaultOwner = makeAddr("vaultOwner");
 
-        address[3] memory reviewerList = [
-            reviewer1,
-            reviewer2,
-            reviewer3
-        ];
+        address[3] memory reviewerList = [reviewer1, reviewer2, reviewer3];
 
         gate = new UpgradeGate(reviewerList);
 
         implementationV1 = new VaultV1();
         implementationV2 = new VaultV2();
 
-        gate.configureProxy(
-            address(implementationV1),
-            abi.encodeCall(VaultV1.initialize, (vaultOwner))
-        );
+        gate.configureProxy(address(implementationV1), abi.encodeCall(VaultV1.initialize, (vaultOwner)));
     }
 
     function testCompleteUpgradeDemonstration() public {
@@ -53,10 +46,7 @@ contract DemoTest is Test {
 
         UpgradeGateProxy proxy = UpgradeGateProxy(payable(proxyAddress));
 
-        assertEq(
-            proxy.upgradeGateImplementation(),
-            address(implementationV1)
-        );
+        assertEq(proxy.upgradeGateImplementation(), address(implementationV1));
 
         console2.log("Step 1: VaultV1 proxy deployed.");
         console2.log("Proxy address:", proxyAddress);
@@ -71,10 +61,7 @@ contract DemoTest is Test {
 
         console2.log("Step 2: Stored value in VaultV1:", vault.value());
 
-        uint256 proposalId = gate.proposeUpgrade(
-            address(implementationV2),
-            abi.encodeCall(VaultV2.initializeV2, (777))
-        );
+        uint256 proposalId = gate.proposeUpgrade(address(implementationV2), abi.encodeCall(VaultV2.initializeV2, (777)));
 
         console2.log("Step 3: VaultV2 proposed.");
         console2.log("Proposal ID:", proposalId);
@@ -87,10 +74,7 @@ contract DemoTest is Test {
         vm.expectRevert(UpgradeGate.InsufficientApprovals.selector);
         gate.executeUpgrade(proposalId);
 
-        assertEq(
-            proxy.upgradeGateImplementation(),
-            address(implementationV1)
-        );
+        assertEq(proxy.upgradeGateImplementation(), address(implementationV1));
 
         assertEq(gate.upgradeVersion(), 1);
 
@@ -103,10 +87,7 @@ contract DemoTest is Test {
 
         gate.executeUpgrade(proposalId);
 
-        assertEq(
-            proxy.upgradeGateImplementation(),
-            address(implementationV2)
-        );
+        assertEq(proxy.upgradeGateImplementation(), address(implementationV2));
 
         assertEq(gate.upgradeVersion(), 2);
         assertTrue(gate.isProposalExecuted(proposalId));
