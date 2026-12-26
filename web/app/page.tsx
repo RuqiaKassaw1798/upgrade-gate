@@ -1,3 +1,4 @@
+
 "use client";
 
 import {
@@ -55,8 +56,24 @@ const simulationAbi = [
   ...vaultV2Abi.filter((item) => item.type === "error"),
 ] as Abi;
 
+
+
 function describeError(err: unknown): string {
+  const isRejected = (cause: unknown): boolean =>
+    cause instanceof Error &&
+    (
+      cause.name === "UserRejectedRequestError" ||
+      cause.name === "UserDeniedSignatureError" ||
+      /user (rejected|denied)/i.test(cause.message)
+    );
+
   if (err instanceof BaseError) {
+    const rejected = err.walk(isRejected);
+
+    if (rejected) {
+      return "You cancelled the transaction in MetaMask. No changes were made.";
+    }
+
     const revert = err.walk(
       (cause) => cause instanceof ContractFunctionRevertedError,
     );
@@ -70,8 +87,15 @@ function describeError(err: unknown): string {
     return err.shortMessage;
   }
 
-  return err instanceof Error ? err.message : "The transaction failed.";
+  if (isRejected(err)) {
+    return "You cancelled the transaction in MetaMask. No changes were made.";
+  }
+
+  return err instanceof Error
+    ? err.message
+    : "The transaction failed.";
 }
+
 
 function describeCall(data: `0x${string}`): string {
   try {
@@ -324,6 +348,14 @@ export default function Home() {
   const [transactionHash, setTransactionHash] = useState<Hash | null>(null);
 
   const isCorrectNetwork = chainId === CHAIN.id;
+
+  const metaMaskConnector =
+    connectors.find(
+      (connector) =>
+        connector.id === "io.metamask" ||
+        connector.name.toLowerCase().includes("metamask"),
+    ) ??
+    connectors.find((connector) => connector.id === "injected");
 
   const isAdmin = Boolean(
     address &&
@@ -598,10 +630,23 @@ export default function Home() {
       setFeedback("Transaction confirmed successfully.");
 
       await refreshData();
+      
     } catch (err) {
-      console.error(`${actionName} failed:`, err);
-      setTxError(describeError(err));
-    } finally {
+      const message = describeError(err);
+    
+      const wasRejected =
+        message ===
+        "You cancelled the transaction in MetaMask. No changes were made.";
+    
+      if (wasRejected) {
+        setFeedback(message);
+        setTxError("");
+      } else {
+        console.error(`${actionName} failed:`, err);
+        setTxError(message);
+      }
+    }
+    finally {
       setBusyAction(null);
     }
   }
@@ -747,18 +792,17 @@ export default function Home() {
               </button>
             </>
           ) : (
-            <div className="connect-options">
-              {connectors.map((connector) => (
-                <button
-                  key={connector.uid}
-                  className="button-primary"
-                  disabled={isConnecting}
-                  onClick={() => connect({ connector })}
-                >
-                  {isConnecting ? "Connecting..." : `Connect ${connector.name}`}
-                </button>
-              ))}
-            </div>
+            <button
+              className="button-primary"
+              disabled={isConnecting || !metaMaskConnector}
+              onClick={() => {
+                if (metaMaskConnector) {
+                  connect({ connector: metaMaskConnector });
+                }
+              }}
+            >
+              {isConnecting ? "Connecting..." : "Connect MetaMask"}
+            </button>
           )}
         </div>
       </header>
