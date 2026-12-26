@@ -6,10 +6,8 @@ out/
 .logs/
 .ignore/
 
-# Ignores development broadcast logs
-!/broadcast
-/broadcast/*/31337/
-/broadcast/**/dry-run/
+# Deployment artifacts
+broadcast/
 
 # Docs
 docs/
@@ -18,3 +16,9 @@ docs/
 .env
 .env.*
 !.env.example
+
+# Next.js frontend
+web/node_modules/
+web/.next/
+web/tsconfig.tsbuildinfo
+web/.env.local

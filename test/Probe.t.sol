@@ -45,7 +45,6 @@ contract ProbeTest is Test {
         vm.prank(admin);
         gate.executeUpgrade(proposalId);
 
-        // Retrieve the proxy address before setting the prank.
         address proxyAddress = gate.proxy();
 
         vm.expectRevert(VaultV2.NotProxyAdmin.selector);

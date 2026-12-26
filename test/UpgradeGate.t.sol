@@ -2,23 +2,15 @@
 pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
-
 import {UpgradeGate} from "../src/UpgradeGate.sol";
 import {UpgradeGateProxy} from "../src/UpgradeGateProxy.sol";
 import {VaultV1} from "../src/VaultV1.sol";
 import {VaultV2} from "../src/VaultV2.sol";
-
 import {ProxyAdmin} from "@openzeppelin/contracts/proxy/transparent/ProxyAdmin.sol";
-
 import {ITransparentUpgradeableProxy} from "@openzeppelin/contracts/proxy/transparent/TransparentUpgradeableProxy.sol";
-
-// ------------------------------------------------------------
-// Existing alternative implementation
-// ------------------------------------------------------------
 
 contract VaultV2Alternative is VaultV1 {
     uint256 public alternativeValue;
-
     bool private _alternativeInitialized;
 
     function initializeAlternative(uint256 initialValue) external {
@@ -29,13 +21,8 @@ contract VaultV2Alternative is VaultV1 {
     }
 }
 
-// ------------------------------------------------------------
-// Test-only admin contract for the reentrancy attack
-// ------------------------------------------------------------
-
 contract ReentrantAdmin {
     UpgradeGate public gate;
-
     uint256 public proposalId;
 
     function deployGate(address[3] memory reviewers_) external {
@@ -46,11 +33,17 @@ contract ReentrantAdmin {
         return address(gate);
     }
 
-    function configureProxy(address implementation, bytes calldata initializationData) external {
+    function configureProxy(
+        address implementation,
+        bytes calldata initializationData
+    ) external {
         gate.configureProxy(implementation, initializationData);
     }
 
-    function proposeUpgrade(address implementation, bytes calldata initializationData) external returns (uint256) {
+    function proposeUpgrade(
+        address implementation,
+        bytes calldata initializationData
+    ) external returns (uint256) {
         return gate.proposeUpgrade(implementation, initializationData);
     }
 
@@ -59,26 +52,26 @@ contract ReentrantAdmin {
         gate.executeUpgrade(id);
     }
 
-    function attemptReentry() external returns (bool success, bytes memory returnData) {
-        return address(gate).call(abi.encodeCall(UpgradeGate.executeUpgrade, (proposalId)));
+    function attemptReentry()
+        external
+        returns (bool success, bytes memory returnData)
+    {
+        return address(gate).call(
+            abi.encodeCall(UpgradeGate.executeUpgrade, (proposalId))
+        );
     }
 }
 
-// ------------------------------------------------------------
-// Malicious implementation
-// ------------------------------------------------------------
-
 contract ReentrantVaultV2 is VaultV1 {
     address public adminController;
-
     bool public reentryBlocked;
-
     bytes4 public reentryError;
 
     function initializeAttack(address controller) external {
         adminController = controller;
 
-        (bool success, bytes memory result) = ReentrantAdmin(controller).attemptReentry();
+        (bool success, bytes memory result) =
+            ReentrantAdmin(controller).attemptReentry();
 
         reentryBlocked = !success;
 
@@ -93,10 +86,6 @@ contract ReentrantVaultV2 is VaultV1 {
         }
     }
 }
-
-// ------------------------------------------------------------
-// Main test contract
-// ------------------------------------------------------------
 
 contract UpgradeGateTest is Test {
     UpgradeGate internal gate;
@@ -118,7 +107,11 @@ contract UpgradeGateTest is Test {
         reviewer3 = makeAddr("reviewer3");
         vaultOwner = makeAddr("vaultOwner");
 
-        address[3] memory reviewerList = [reviewer1, reviewer2, reviewer3];
+        address[3] memory reviewerList = [
+            reviewer1,
+            reviewer2,
+            reviewer3
+        ];
 
         vm.prank(admin);
         gate = new UpgradeGate(reviewerList);
@@ -128,24 +121,38 @@ contract UpgradeGateTest is Test {
         alternativeImplementation = new VaultV2Alternative();
 
         vm.prank(admin);
-        gate.configureProxy(address(initialImplementation), abi.encodeCall(VaultV1.initialize, (vaultOwner)));
+        gate.configureProxy(
+            address(initialImplementation),
+            abi.encodeCall(VaultV1.initialize, (vaultOwner))
+        );
     }
 
     function _proposeV2() internal returns (uint256) {
         vm.prank(admin);
 
-        return gate.proposeUpgrade(address(implementationV2), abi.encodeCall(VaultV2.initializeV2, (777)));
+        return gate.proposeUpgrade(
+            address(implementationV2),
+            abi.encodeCall(VaultV2.initializeV2, (777))
+        );
     }
 
     function _proposeAlternative() internal returns (uint256) {
         vm.prank(admin);
 
         return gate.proposeUpgrade(
-            address(alternativeImplementation), abi.encodeCall(VaultV2Alternative.initializeAlternative, (999))
+            address(alternativeImplementation),
+            abi.encodeCall(
+                VaultV2Alternative.initializeAlternative,
+                (999)
+            )
         );
     }
 
-    function _approve(uint256 proposalId, address firstReviewer, address secondReviewer) internal {
+    function _approve(
+        uint256 proposalId,
+        address firstReviewer,
+        address secondReviewer
+    ) internal {
         vm.prank(firstReviewer);
         gate.approveUpgrade(proposalId);
 
@@ -161,42 +168,43 @@ contract UpgradeGateTest is Test {
         return UpgradeGateProxy(payable(gate.proxy()));
     }
 
-    // ------------------------------------------------------------
-    // Initial deployment
-    // ------------------------------------------------------------
-
     function testInitialProxyConfiguration() public view {
         assertTrue(gate.proxy() != address(0));
         assertTrue(gate.proxyAdmin() != address(0));
-
         assertEq(gate.upgradeVersion(), 1);
 
-        assertEq(_proxy().upgradeGateImplementation(), address(initialImplementation));
+        assertEq(
+            _proxy().upgradeGateImplementation(),
+            address(initialImplementation)
+        );
 
-        assertEq(ProxyAdmin(gate.proxyAdmin()).owner(), address(gate));
+        assertEq(
+            ProxyAdmin(gate.proxyAdmin()).owner(),
+            address(gate)
+        );
 
         assertEq(_vaultV1().owner(), vaultOwner);
     }
 
     function testProxyCannotBeConfiguredTwice() public {
         vm.prank(admin);
-
         vm.expectRevert(UpgradeGate.ProxyAlreadyConfigured.selector);
 
-        gate.configureProxy(address(initialImplementation), abi.encodeCall(VaultV1.initialize, (vaultOwner)));
+        gate.configureProxy(
+            address(initialImplementation),
+            abi.encodeCall(VaultV1.initialize, (vaultOwner))
+        );
     }
 
     function testOnlyAdminCanConfigureProxy() public {
         vm.prank(reviewer1);
-
         vm.expectRevert(UpgradeGate.OnlyAdmin.selector);
 
-        gate.configureProxy(address(initialImplementation), abi.encodeCall(VaultV1.initialize, (vaultOwner)));
+        gate.configureProxy(
+            address(initialImplementation),
+            abi.encodeCall(VaultV1.initialize, (vaultOwner))
+        );
     }
-
-    // ------------------------------------------------------------
-    // Successful upgrade
-    // ------------------------------------------------------------
 
     function testApprovedUpgradeChangesImplementation() public {
         uint256 proposalId = _proposeV2();
@@ -206,7 +214,10 @@ contract UpgradeGateTest is Test {
         vm.prank(admin);
         gate.executeUpgrade(proposalId);
 
-        assertEq(_proxy().upgradeGateImplementation(), address(implementationV2));
+        assertEq(
+            _proxy().upgradeGateImplementation(),
+            address(implementationV2)
+        );
 
         assertEq(gate.upgradeVersion(), 2);
         assertTrue(gate.isProposalExecuted(proposalId));
@@ -246,10 +257,6 @@ contract UpgradeGateTest is Test {
         vault.setValue(100);
     }
 
-    // ------------------------------------------------------------
-    // Approval and rejection
-    // ------------------------------------------------------------
-
     function testCannotExecuteWithOneApproval() public {
         uint256 proposalId = _proposeV2();
 
@@ -257,7 +264,6 @@ contract UpgradeGateTest is Test {
         gate.approveUpgrade(proposalId);
 
         vm.prank(admin);
-
         vm.expectRevert(UpgradeGate.InsufficientApprovals.selector);
 
         gate.executeUpgrade(proposalId);
@@ -281,7 +287,6 @@ contract UpgradeGateTest is Test {
         gate.approveUpgrade(proposalId);
 
         vm.prank(reviewer1);
-
         vm.expectRevert(UpgradeGate.AlreadyVoted.selector);
 
         gate.approveUpgrade(proposalId);
@@ -294,9 +299,15 @@ contract UpgradeGateTest is Test {
         vm.prank(reviewer1);
         gate.approveUpgrade(secondProposal);
 
-        assertEq(uint256(gate.votes(secondProposal, reviewer1)), uint256(UpgradeGate.Vote.Approved));
+        assertEq(
+            uint256(gate.votes(secondProposal, reviewer1)),
+            uint256(UpgradeGate.Vote.Approved)
+        );
 
-        assertEq(uint256(gate.votes(firstProposal, reviewer1)), uint256(UpgradeGate.Vote.None));
+        assertEq(
+            uint256(gate.votes(firstProposal, reviewer1)),
+            uint256(UpgradeGate.Vote.None)
+        );
     }
 
     function testTwoRejectionsMakeProposalTerminal() public {
@@ -309,13 +320,11 @@ contract UpgradeGateTest is Test {
         gate.rejectUpgrade(proposalId);
 
         vm.prank(reviewer3);
-
         vm.expectRevert(UpgradeGate.AlreadyRejected.selector);
 
         gate.approveUpgrade(proposalId);
     }
 
-    // NEW REGRESSION TEST
     function testApprovedProposalCannotBeRejected() public {
         uint256 proposalId = _proposeV2();
 
@@ -326,10 +335,6 @@ contract UpgradeGateTest is Test {
 
         gate.rejectUpgrade(proposalId);
     }
-
-    // ------------------------------------------------------------
-    // Latest-approved-proposal policy
-    // ------------------------------------------------------------
 
     function testNewPendingProposalDoesNotInvalidateOlderApproval() public {
         uint256 firstProposal = _proposeV2();
@@ -357,7 +362,6 @@ contract UpgradeGateTest is Test {
         assertEq(gate.latestApprovedProposalId(), secondProposal);
 
         vm.prank(admin);
-
         vm.expectRevert(UpgradeGate.ProposalSuperseded.selector);
 
         gate.executeUpgrade(firstProposal);
@@ -379,15 +383,10 @@ contract UpgradeGateTest is Test {
         gate.cancelUpgrade(secondProposal);
 
         vm.prank(admin);
-
         vm.expectRevert(UpgradeGate.ProposalSuperseded.selector);
 
         gate.executeUpgrade(firstProposal);
     }
-
-    // ------------------------------------------------------------
-    // Cancellation
-    // ------------------------------------------------------------
 
     function testOneCancellationVoteIsNotEnough() public {
         uint256 proposalId = _proposeV2();
@@ -414,7 +413,6 @@ contract UpgradeGateTest is Test {
         gate.cancelUpgrade(proposalId);
 
         vm.prank(admin);
-
         vm.expectRevert(UpgradeGate.AlreadyCancelled.selector);
 
         gate.executeUpgrade(proposalId);
@@ -427,15 +425,10 @@ contract UpgradeGateTest is Test {
         gate.cancelUpgrade(proposalId);
 
         vm.prank(reviewer1);
-
         vm.expectRevert(UpgradeGate.AlreadyCancellationVoted.selector);
 
         gate.cancelUpgrade(proposalId);
     }
-
-    // ------------------------------------------------------------
-    // Version and stale proposal protection
-    // ------------------------------------------------------------
 
     function testProposalBasedOnOldVersionBecomesStale() public {
         uint256 firstProposal = _proposeV2();
@@ -449,22 +442,20 @@ contract UpgradeGateTest is Test {
         assertEq(gate.upgradeVersion(), 2);
 
         vm.prank(reviewer1);
-
         vm.expectRevert(UpgradeGate.StaleProposal.selector);
 
         gate.approveUpgrade(secondProposal);
     }
-
-    // ------------------------------------------------------------
-    // Atomic rollback
-    // ------------------------------------------------------------
 
     function testInitializerRevertRollsBackEntireUpgrade() public {
         bytes memory invalidInitData = hex"deadbeef";
 
         vm.prank(admin);
 
-        uint256 proposalId = gate.proposeUpgrade(address(implementationV2), invalidInitData);
+        uint256 proposalId = gate.proposeUpgrade(
+            address(implementationV2),
+            invalidInitData
+        );
 
         _approve(proposalId, reviewer1, reviewer2);
 
@@ -473,18 +464,20 @@ contract UpgradeGateTest is Test {
 
         gate.executeUpgrade(proposalId);
 
-        assertEq(_proxy().upgradeGateImplementation(), address(initialImplementation));
+        assertEq(
+            _proxy().upgradeGateImplementation(),
+            address(initialImplementation)
+        );
 
         assertEq(gate.upgradeVersion(), 1);
         assertFalse(gate.isProposalExecuted(proposalId));
     }
 
-    // ------------------------------------------------------------
-    // ProxyAdmin access control
-    // ------------------------------------------------------------
-
     function testProxyAdminIsOwnedByGate() public view {
-        assertEq(ProxyAdmin(gate.proxyAdmin()).owner(), address(gate));
+        assertEq(
+            ProxyAdmin(gate.proxyAdmin()).owner(),
+            address(gate)
+        );
     }
 
     function testOutsiderCannotUpgradeThroughProxyAdmin() public {
@@ -498,22 +491,21 @@ contract UpgradeGateTest is Test {
         vm.prank(reviewer3);
         vm.expectRevert();
 
-        ProxyAdmin(deployedProxyAdmin)
-            .upgradeAndCall(
-                ITransparentUpgradeableProxy(deployedProxy),
-                address(implementationV2),
-                abi.encodeCall(VaultV2.initializeV2, (777))
-            );
+        ProxyAdmin(deployedProxyAdmin).upgradeAndCall(
+            ITransparentUpgradeableProxy(deployedProxy),
+            address(implementationV2),
+            abi.encodeCall(VaultV2.initializeV2, (777))
+        );
     }
-
-    // ------------------------------------------------------------
-    // Reentrancy protection
-    // ------------------------------------------------------------
 
     function testMaliciousInitializerCannotReenterUpgradeGate() public {
         ReentrantAdmin controller = new ReentrantAdmin();
 
-        address[3] memory reviewerList = [reviewer1, reviewer2, reviewer3];
+        address[3] memory reviewerList = [
+            reviewer1,
+            reviewer2,
+            reviewer3
+        ];
 
         controller.deployGate(reviewerList);
 
@@ -522,10 +514,17 @@ contract UpgradeGateTest is Test {
         VaultV1 initialVault = new VaultV1();
         ReentrantVaultV2 maliciousVault = new ReentrantVaultV2();
 
-        controller.configureProxy(address(initialVault), abi.encodeCall(VaultV1.initialize, (vaultOwner)));
+        controller.configureProxy(
+            address(initialVault),
+            abi.encodeCall(VaultV1.initialize, (vaultOwner))
+        );
 
         uint256 proposalId = controller.proposeUpgrade(
-            address(maliciousVault), abi.encodeCall(ReentrantVaultV2.initializeAttack, (address(controller)))
+            address(maliciousVault),
+            abi.encodeCall(
+                ReentrantVaultV2.initializeAttack,
+                (address(controller))
+            )
         );
 
         vm.prank(reviewer1);
@@ -536,13 +535,21 @@ contract UpgradeGateTest is Test {
 
         controller.executeUpgrade(proposalId);
 
-        ReentrantVaultV2 upgradedVault = ReentrantVaultV2(controlledGate.proxy());
+        ReentrantVaultV2 upgradedVault =
+            ReentrantVaultV2(controlledGate.proxy());
 
         assertTrue(upgradedVault.reentryBlocked());
 
-        assertEq(bytes32(upgradedVault.reentryError()), bytes32(UpgradeGate.ReentrantCall.selector));
+        assertEq(
+            bytes32(upgradedVault.reentryError()),
+            bytes32(UpgradeGate.ReentrantCall.selector)
+        );
 
-        assertEq(UpgradeGateProxy(payable(controlledGate.proxy())).upgradeGateImplementation(), address(maliciousVault));
+        assertEq(
+            UpgradeGateProxy(payable(controlledGate.proxy()))
+                .upgradeGateImplementation(),
+            address(maliciousVault)
+        );
 
         assertEq(controlledGate.upgradeVersion(), 2);
         assertTrue(controlledGate.isProposalExecuted(proposalId));

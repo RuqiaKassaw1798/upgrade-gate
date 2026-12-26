@@ -2,9 +2,7 @@
 pragma solidity ^0.8.24;
 
 import {ProxyAdmin} from "@openzeppelin/contracts/proxy/transparent/ProxyAdmin.sol";
-
 import {ITransparentUpgradeableProxy} from "@openzeppelin/contracts/proxy/transparent/TransparentUpgradeableProxy.sol";
-
 import {UpgradeGateProxy} from "./UpgradeGateProxy.sol";
 
 contract UpgradeGate {
@@ -13,7 +11,6 @@ contract UpgradeGate {
     uint256 public constant REQUIRED_CANCELLATIONS = 2;
 
     address public immutable admin;
-
     address[3] public reviewers;
 
     address public proxy;
@@ -23,7 +20,6 @@ contract UpgradeGate {
     uint256 public nextProposalId;
     uint256 public latestApprovedProposalId;
 
-    // Reentrancy lock.
     bool private _entered;
 
     enum Vote {
@@ -46,43 +42,35 @@ contract UpgradeGate {
     }
 
     mapping(uint256 => Proposal) public proposals;
-
     mapping(uint256 => mapping(address => Vote)) public votes;
-
     mapping(uint256 => mapping(address => bool)) public cancellationVotes;
-
     mapping(uint256 => bytes) public proposalInitData;
 
     error OnlyAdmin();
     error NotReviewer();
-
     error InvalidReviewer();
     error DuplicateReviewer();
-
     error ProxyAlreadyConfigured();
     error ProxyNotConfigured();
-
     error InvalidImplementation();
     error EmptyInitializationData();
-
     error ProposalNotFound();
     error AlreadyExecuted();
     error AlreadyRejected();
     error AlreadyCancelled();
-
     error AlreadyVoted();
     error AlreadyCancellationVoted();
-
     error ProposalAlreadyApproved();
     error InsufficientApprovals();
-
     error ProposalSuperseded();
     error StaleProposal();
-
     error ReentrantCall();
 
     event ProxyConfigured(
-        address indexed proxy, address indexed proxyAdmin, address indexed initialImplementation, uint256 initialVersion
+        address indexed proxy,
+        address indexed proxyAdmin,
+        address indexed initialImplementation,
+        uint256 initialVersion
     );
 
     event UpgradeProposed(
@@ -94,52 +82,34 @@ contract UpgradeGate {
     );
 
     event VoteCast(uint256 indexed proposalId, address indexed reviewer, Vote vote);
-
     event ProposalApproved(uint256 indexed proposalId);
-
     event ProposalRejected(uint256 indexed proposalId);
-
     event CancellationVoteCast(uint256 indexed proposalId, address indexed reviewer);
-
     event ProposalCancelled(uint256 indexed proposalId);
 
-    event UpgradeExecuted(uint256 indexed proposalId, address indexed implementation, uint256 newVersion);
-
-    // ------------------------------------------------------------
-    // Modifiers
-    // ------------------------------------------------------------
+    event UpgradeExecuted(
+        uint256 indexed proposalId,
+        address indexed implementation,
+        uint256 newVersion
+    );
 
     modifier onlyAdmin() {
-        if (msg.sender != admin) {
-            revert OnlyAdmin();
-        }
-
+        if (msg.sender != admin) revert OnlyAdmin();
         _;
     }
 
     modifier onlyReviewer() {
-        if (!_isReviewer(msg.sender)) {
-            revert NotReviewer();
-        }
-
+        if (!_isReviewer(msg.sender)) revert NotReviewer();
         _;
     }
 
     modifier nonReentrant() {
-        if (_entered) {
-            revert ReentrantCall();
-        }
+        if (_entered) revert ReentrantCall();
 
         _entered = true;
-
         _;
-
         _entered = false;
     }
-
-    // ------------------------------------------------------------
-    // Constructor
-    // ------------------------------------------------------------
 
     constructor(address[3] memory reviewers_) {
         admin = msg.sender;
@@ -157,10 +127,6 @@ contract UpgradeGate {
         }
     }
 
-    // ------------------------------------------------------------
-    // Internal reviewer validation
-    // ------------------------------------------------------------
-
     function _validateReviewer(address reviewer) internal view {
         if (reviewer == address(0) || reviewer == admin) {
             revert InvalidReviewer();
@@ -169,43 +135,42 @@ contract UpgradeGate {
 
     function _isReviewer(address account) internal view returns (bool) {
         for (uint256 i = 0; i < 3; i++) {
-            if (reviewers[i] == account) {
-                return true;
-            }
+            if (reviewers[i] == account) return true;
         }
 
         return false;
     }
 
-    // An EIP-7702 account holds 23 bytes: 0xef0100 + a target address.
-    // Its key holder can change the target later, so reject it.
     function _isDelegatedAccount(address account) internal view returns (bool) {
         bytes memory code = account.code;
 
-        return code.length == 23 && code[0] == 0xef && code[1] == 0x01 && code[2] == 0x00;
+        return code.length == 23
+            && code[0] == 0xef
+            && code[1] == 0x01
+            && code[2] == 0x00;
     }
 
-    // ------------------------------------------------------------
-    // Initial proxy configuration
-    // ------------------------------------------------------------
-
-    function configureProxy(address initialImplementation, bytes calldata initialData) external onlyAdmin nonReentrant {
-        if (proxy != address(0)) {
-            revert ProxyAlreadyConfigured();
-        }
+    function configureProxy(
+        address initialImplementation,
+        bytes calldata initialData
+    ) external onlyAdmin nonReentrant {
+        if (proxy != address(0)) revert ProxyAlreadyConfigured();
 
         if (
-            initialImplementation == address(0) || initialImplementation.code.length == 0
+            initialImplementation == address(0)
+                || initialImplementation.code.length == 0
                 || _isDelegatedAccount(initialImplementation)
         ) {
             revert InvalidImplementation();
         }
 
-        if (initialData.length == 0) {
-            revert EmptyInitializationData();
-        }
+        if (initialData.length == 0) revert EmptyInitializationData();
 
-        UpgradeGateProxy deployedProxy = new UpgradeGateProxy(initialImplementation, address(this), initialData);
+        UpgradeGateProxy deployedProxy = new UpgradeGateProxy(
+            initialImplementation,
+            address(this),
+            initialData
+        );
 
         address deployedProxyAdmin = deployedProxy.upgradeGateProxyAdmin();
 
@@ -215,38 +180,31 @@ contract UpgradeGate {
 
         proxy = address(deployedProxy);
         proxyAdmin = deployedProxyAdmin;
-
-        // The initial implementation is selected by the admin.
-        // Subsequent implementations require reviewer approval.
         upgradeVersion = 1;
 
-        // This event must follow deployment because the proxy
-        // and ProxyAdmin addresses are only known after deployment.
-        // The reentrancy lock protects this external-call boundary.
-        emit ProxyConfigured(proxy, proxyAdmin, initialImplementation, upgradeVersion);
+        emit ProxyConfigured(
+            proxy,
+            proxyAdmin,
+            initialImplementation,
+            upgradeVersion
+        );
     }
 
-    // ------------------------------------------------------------
-    // Proposal creation
-    // ------------------------------------------------------------
+    function proposeUpgrade(
+        address implementation,
+        bytes calldata initData
+    ) external onlyAdmin nonReentrant returns (uint256 proposalId) {
+        if (proxy == address(0)) revert ProxyNotConfigured();
 
-    function proposeUpgrade(address implementation, bytes calldata initData)
-        external
-        onlyAdmin
-        nonReentrant
-        returns (uint256 proposalId)
-    {
-        if (proxy == address(0)) {
-            revert ProxyNotConfigured();
-        }
-
-        if (implementation == address(0) || implementation.code.length == 0 || _isDelegatedAccount(implementation)) {
+        if (
+            implementation == address(0)
+                || implementation.code.length == 0
+                || _isDelegatedAccount(implementation)
+        ) {
             revert InvalidImplementation();
         }
 
-        if (initData.length == 0) {
-            revert EmptyInitializationData();
-        }
+        if (initData.length == 0) revert EmptyInitializationData();
 
         proposalId = ++nextProposalId;
 
@@ -268,14 +226,20 @@ contract UpgradeGate {
 
         proposalInitData[proposalId] = initData;
 
-        emit UpgradeProposed(proposalId, implementation, codeHash, dataHash, upgradeVersion);
+        emit UpgradeProposed(
+            proposalId,
+            implementation,
+            codeHash,
+            dataHash,
+            upgradeVersion
+        );
     }
 
-    // ------------------------------------------------------------
-    // Reviewer approval
-    // ------------------------------------------------------------
-
-    function approveUpgrade(uint256 proposalId) external onlyReviewer nonReentrant {
+    function approveUpgrade(uint256 proposalId)
+        external
+        onlyReviewer
+        nonReentrant
+    {
         Proposal storage proposal = _getProposal(proposalId);
 
         _requireReviewable(proposalId, proposal);
@@ -296,7 +260,6 @@ contract UpgradeGate {
         emit VoteCast(proposalId, msg.sender, Vote.Approved);
 
         if (proposal.approvalCount >= REQUIRED_APPROVALS) {
-            // This pointer only moves forward.
             if (proposalId > latestApprovedProposalId) {
                 latestApprovedProposalId = proposalId;
             }
@@ -305,11 +268,11 @@ contract UpgradeGate {
         }
     }
 
-    // ------------------------------------------------------------
-    // Reviewer rejection
-    // ------------------------------------------------------------
-
-    function rejectUpgrade(uint256 proposalId) external onlyReviewer nonReentrant {
+    function rejectUpgrade(uint256 proposalId)
+        external
+        onlyReviewer
+        nonReentrant
+    {
         Proposal storage proposal = _getProposal(proposalId);
 
         _requireReviewable(proposalId, proposal);
@@ -331,16 +294,15 @@ contract UpgradeGate {
 
         if (proposal.rejectionCount >= REQUIRED_REJECTIONS) {
             proposal.rejected = true;
-
             emit ProposalRejected(proposalId);
         }
     }
 
-    // ------------------------------------------------------------
-    // Reviewer cancellation
-    // ------------------------------------------------------------
-
-    function cancelUpgrade(uint256 proposalId) external onlyReviewer nonReentrant {
+    function cancelUpgrade(uint256 proposalId)
+        external
+        onlyReviewer
+        nonReentrant
+    {
         Proposal storage proposal = _getProposal(proposalId);
 
         _requireReviewable(proposalId, proposal);
@@ -356,35 +318,22 @@ contract UpgradeGate {
 
         if (proposal.cancellationCount >= REQUIRED_CANCELLATIONS) {
             proposal.cancelled = true;
-
-            // Never move latestApprovedProposalId backwards.
-            // A cancelled newer proposal does not revive an older one.
             emit ProposalCancelled(proposalId);
         }
     }
 
-    // ------------------------------------------------------------
-    // Atomic proxy execution
-    // ------------------------------------------------------------
-
-    function executeUpgrade(uint256 proposalId) external onlyAdmin nonReentrant {
-        if (proxy == address(0)) {
-            revert ProxyNotConfigured();
-        }
+    function executeUpgrade(uint256 proposalId)
+        external
+        onlyAdmin
+        nonReentrant
+    {
+        if (proxy == address(0)) revert ProxyNotConfigured();
 
         Proposal storage proposal = _getProposal(proposalId);
 
-        if (proposal.executed) {
-            revert AlreadyExecuted();
-        }
-
-        if (proposal.cancelled) {
-            revert AlreadyCancelled();
-        }
-
-        if (proposal.rejected) {
-            revert AlreadyRejected();
-        }
+        if (proposal.executed) revert AlreadyExecuted();
+        if (proposal.cancelled) revert AlreadyCancelled();
+        if (proposal.rejected) revert AlreadyRejected();
 
         if (proposal.approvalCount < REQUIRED_APPROVALS) {
             revert InsufficientApprovals();
@@ -400,26 +349,27 @@ contract UpgradeGate {
 
         _checkProposalIntegrity(proposalId, proposal);
 
-        // Effects first.
         proposal.executed = true;
         upgradeVersion++;
 
-        // Emit before the external call.
-        // If the external call reverts, this event and all state
-        // changes are rolled back by the EVM.
-        emit UpgradeExecuted(proposalId, proposal.implementation, upgradeVersion);
+        emit UpgradeExecuted(
+            proposalId,
+            proposal.implementation,
+            upgradeVersion
+        );
 
-        // The gate owns ProxyAdmin.
-        // Initialization data is fixed at proposal creation.
-        ProxyAdmin(proxyAdmin)
-            .upgradeAndCall(ITransparentUpgradeableProxy(proxy), proposal.implementation, proposalInitData[proposalId]);
+        ProxyAdmin(proxyAdmin).upgradeAndCall(
+            ITransparentUpgradeableProxy(proxy),
+            proposal.implementation,
+            proposalInitData[proposalId]
+        );
     }
 
-    // ------------------------------------------------------------
-    // Internal proposal validation
-    // ------------------------------------------------------------
-
-    function _getProposal(uint256 proposalId) internal view returns (Proposal storage proposal) {
+    function _getProposal(uint256 proposalId)
+        internal
+        view
+        returns (Proposal storage proposal)
+    {
         proposal = proposals[proposalId];
 
         if (proposal.implementation == address(0)) {
@@ -427,43 +377,47 @@ contract UpgradeGate {
         }
     }
 
-    function _requireReviewable(uint256 proposalId, Proposal storage proposal) internal view {
-        if (proposal.executed) {
-            revert AlreadyExecuted();
-        }
-
-        if (proposal.cancelled) {
-            revert AlreadyCancelled();
-        }
-
-        if (proposal.rejected) {
-            revert AlreadyRejected();
-        }
+    function _requireReviewable(
+        uint256 proposalId,
+        Proposal storage proposal
+    ) internal view {
+        if (proposal.executed) revert AlreadyExecuted();
+        if (proposal.cancelled) revert AlreadyCancelled();
+        if (proposal.rejected) revert AlreadyRejected();
 
         if (proposal.baseVersion != upgradeVersion) {
             revert StaleProposal();
         }
 
-        if (latestApprovedProposalId != 0 && proposalId < latestApprovedProposalId) {
+        if (
+            latestApprovedProposalId != 0
+                && proposalId < latestApprovedProposalId
+        ) {
             revert ProposalSuperseded();
         }
     }
 
-    function _checkProposalIntegrity(uint256 proposalId, Proposal storage proposal) internal view {
+    function _checkProposalIntegrity(
+        uint256 proposalId,
+        Proposal storage proposal
+    ) internal view {
         if (proposal.implementation.codehash != proposal.implementationCodeHash) {
             revert InvalidImplementation();
         }
 
-        if (keccak256(proposalInitData[proposalId]) != proposal.initDataHash) {
+        if (
+            keccak256(proposalInitData[proposalId])
+                != proposal.initDataHash
+        ) {
             revert EmptyInitializationData();
         }
     }
 
-    // ------------------------------------------------------------
-    // Read-only helper
-    // ------------------------------------------------------------
-
-    function isProposalExecuted(uint256 proposalId) external view returns (bool) {
+    function isProposalExecuted(uint256 proposalId)
+        external
+        view
+        returns (bool)
+    {
         return proposals[proposalId].executed;
     }
 }

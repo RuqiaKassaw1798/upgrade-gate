@@ -13,27 +13,17 @@ contract VaultV1 {
 
     /// @custom:oz-upgrades-unsafe-allow constructor
     constructor() {
-        // Locks initialization on the implementation contract.
-        // Proxy storage remains uninitialized until initialize() is
-        // called through the proxy during deployment.
         _initialized = true;
     }
 
     modifier onlyOwner() {
-        if (msg.sender != owner) {
-            revert NotOwner();
-        }
+        if (msg.sender != owner) revert NotOwner();
         _;
     }
 
     function initialize(address initialOwner) external {
-        if (_initialized) {
-            revert AlreadyInitialized();
-        }
-
-        if (initialOwner == address(0)) {
-            revert InvalidOwner();
-        }
+        if (_initialized) revert AlreadyInitialized();
+        if (initialOwner == address(0)) revert InvalidOwner();
 
         _initialized = true;
         owner = initialOwner;
