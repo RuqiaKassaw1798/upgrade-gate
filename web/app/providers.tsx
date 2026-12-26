@@ -1,23 +1,15 @@
-
 "use client";
 
 import { useState } from "react";
-import {
-  WagmiProvider,
-  createConfig,
-  http,
-} from "wagmi";
-import { metaMask } from "wagmi/connectors";
-import {
-  QueryClient,
-  QueryClientProvider,
-} from "@tanstack/react-query";
+import { WagmiProvider, createConfig, http } from "wagmi";
+import { injected } from "wagmi/connectors";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { CHAIN, RPC_URL } from "./contracts";
 
 const config = createConfig({
   chains: [CHAIN],
-  connectors: [metaMask()],
+  connectors: [injected()],
   transports: {
     31337: http(RPC_URL, { batch: true }),
     11155111: http(RPC_URL, { batch: true }),
@@ -25,14 +17,8 @@ const config = createConfig({
   ssr: true,
 });
 
-export function Providers({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
-  const [queryClient] = useState(
-    () => new QueryClient(),
-  );
+export function Providers({ children }: { children: React.ReactNode }) {
+  const [queryClient] = useState(() => new QueryClient());
 
   return (
     <WagmiProvider config={config}>

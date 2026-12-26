@@ -6,6 +6,8 @@ Each approval is bound to the exact proposed implementation, its runtime code ha
 
 UpgradeGate is an educational MVP demonstrating controlled smart contract upgrades using Solidity, Foundry, OpenZeppelin, Next.js, Wagmi, Viem, and MetaMask.
 
+**Repository:** https://github.com/RuqiaKassaw1798/upgrade-gate
+
 ## Features
 
 - **2-of-3 reviewer approval:** Three designated reviewer addresses are configured, and at least two must approve a proposal.
@@ -131,7 +133,8 @@ upgrade-gate/
 │   ├── UpgradeGate.sol
 │   ├── UpgradeGateProxy.sol
 │   ├── VaultV1.sol
-│   └── VaultV2.sol
+│   ├── VaultV2.sol
+│   └── VaultV2Bad.sol    # deliberately incompatible, for storage tests
 ├── script/
 │   └── Deploy.s.sol
 ├── test/
@@ -160,12 +163,14 @@ upgrade-gate/
 - Git
 - Foundry
 - Node.js and npm
+- Bash
+- jq
 - MetaMask for frontend wallet interaction
 
 ### 1. Clone the repository
 
 ```bash
-git clone https://github.com/RuqiaKassaw1798/upgrade-gate.git
+git clone --recursive https://github.com/RuqiaKassaw1798/upgrade-gate.git
 cd upgrade-gate
 ```
 
@@ -203,23 +208,47 @@ The script checks whether the V2 implementation preserves the expected top-level
 make check
 ```
 
+### OpenZeppelin upgrade validation
+
+```bash
+forge clean && forge build
+npx @openzeppelin/upgrades-core@1.48.0 validate out/build-info --contract VaultV2 --reference VaultV1
+```
+
+This is a separate manual check. UpgradeGate does not enforce it on-chain.
+
+### Terminal demonstration
+
+```bash
+forge test --match-path test/Demo.t.sol -vv
+```
+
 ## Local development with Anvil
 
-Start a local Anvil node:
+### 1. Start a fresh local node
 
 ```bash
 anvil
 ```
 
-In another terminal, configure the frontend for local development.
+### 2. Deploy the contracts
 
-The default frontend network is Anvil:
+In a second terminal, from the project root, use the keys and addresses that Anvil prints:
 
-```text
-NEXT_PUBLIC_NETWORK=anvil
+```bash
+export ADMIN_PRIVATE_KEY=<account 0 private key>
+export VAULT_OWNER=<account 0 address>
+export REVIEWER1=<account 1 address>
+export REVIEWER2=<account 2 address>
+export REVIEWER3=<account 3 address>
+forge script script/Deploy.s.sol:Deploy --rpc-url http://127.0.0.1:8545 --broadcast
 ```
 
-Start the frontend:
+Anvil's keys are public. Never use them on Sepolia or any real network.
+
+### 3. Start the frontend
+
+The frontend uses Anvil unless `NEXT_PUBLIC_NETWORK` is `sepolia`. If `web/.env.local` is set up for Sepolia, rename it while using Anvil.
 
 ```bash
 cd web
@@ -227,15 +256,9 @@ npm install
 npm run dev
 ```
 
-Open:
+Open `http://localhost:3000` and connect MetaMask to the Anvil network (RPC `http://127.0.0.1:8545`, chain ID `31337`).
 
-```text
-http://localhost:3000
-```
-
-Connect MetaMask to the local Anvil network.
-
-Use only development accounts and test funds for local testing.
+The built-in local addresses match the first deployment on a fresh node. If yours differ, update `web/app/contracts.ts`.
 
 ## Sepolia deployment
 
@@ -291,6 +314,8 @@ For a public demonstration, deploy the `web/` application to a hosting provider 
 
 ## Running the demonstration
 
+These steps need a deployment that is still on VaultV1. After upgrading, deploy a fresh set of contracts to repeat them.
+
 The main demonstration follows this sequence:
 
 1. Connect MetaMask using the administrator account.
@@ -345,6 +370,12 @@ Run the tests with:
 ```bash
 forge test -vv
 ```
+
+The suite has 40 tests.
+
+## Project status
+
+UpgradeGate is an educational MVP deployed on Ethereum Sepolia. It can also run locally on Anvil. It is not a production-ready security product.
 
 ## License
 
