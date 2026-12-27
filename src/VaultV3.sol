@@ -15,21 +15,14 @@ contract VaultV3 is VaultV2 {
         _;
     }
 
-    function initializeV3(uint256 initialV3FeatureValue)
-        external
-        onlyProxyAdmin
-    {
+    function initializeV3(uint256 initialV3FeatureValue) external onlyProxyAdmin {
         if (_v3Initialized) revert V3AlreadyInitialized();
 
         _v3Initialized = true;
         v3FeatureValue = initialV3FeatureValue;
     }
 
-    function setV3FeatureValue(uint256 newV3FeatureValue)
-        external
-        onlyV3Initialized
-        onlyOwner
-    {
+    function setV3FeatureValue(uint256 newV3FeatureValue) external onlyV3Initialized onlyOwner {
         v3FeatureValue = newV3FeatureValue;
     }
 }

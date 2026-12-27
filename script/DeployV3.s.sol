@@ -1,4 +1,3 @@
-
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
@@ -7,8 +6,7 @@ import {VaultV3} from "../src/VaultV3.sol";
 
 contract DeployV3 is Script {
     function run() external returns (VaultV3 implementation) {
-        uint256 adminPrivateKey =
-            uint256(vm.envBytes32("ADMIN_PRIVATE_KEY"));
+        uint256 adminPrivateKey = uint256(vm.envBytes32("ADMIN_PRIVATE_KEY"));
 
         vm.startBroadcast(adminPrivateKey);
 
