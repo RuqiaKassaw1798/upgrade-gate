@@ -67,7 +67,7 @@ UpgradeGate uses an OpenZeppelin Transparent Upgradeable Proxy architecture.
 **Administrator**
 - Proposes new implementations.
 - Executes proposals after sufficient reviewer approval.
-- Cannot approve or reject proposals unless separately configured as a reviewer, which the constructor prevents for the configured administrator.
+- Cannot also be one of the three designated reviewers.
 
 **Reviewers**
 - Three addresses are configured during deployment.
@@ -248,7 +248,7 @@ Anvil's keys are public. Never use them on Sepolia or any real network.
 
 ### 3. Start the frontend
 
-The frontend uses Anvil unless `NEXT_PUBLIC_NETWORK` is `sepolia`. If `web/.env.local` is set up for Sepolia, rename it while using Anvil.
+The frontend uses Anvil unless `NEXT_PUBLIC_NETWORK` is `sepolia`. If `web/.env.local` contains Sepolia settings, move it outside `web/` while using Anvil, and restore it when switching back.
 
 ```bash
 cd web

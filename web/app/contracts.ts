@@ -1,3 +1,4 @@
+
 import type { Address } from "viem";
 import { foundry, sepolia } from "wagmi/chains";
 
@@ -25,7 +26,7 @@ function required(
 export const GATE_ADDRESS = required(
   "NEXT_PUBLIC_GATE_ADDRESS",
   process.env.NEXT_PUBLIC_GATE_ADDRESS,
-  "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+  "0x5FbDB2315678afecb367f032d93F642f64180aa9",
 );
 
 export const PROXY_ADDRESS = required(
