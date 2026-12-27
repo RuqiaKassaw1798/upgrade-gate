@@ -35,15 +35,18 @@ import {
   GATE_ADDRESS,
   PROXY_ADDRESS,
   VAULT_V2_ADDRESS,
+  VAULT_V3_ADDRESS,
 } from "./contracts";
 
 import gateAbiJson from "./abi/UpgradeGate.json";
 import vaultV1AbiJson from "./abi/VaultV1.json";
 import vaultV2AbiJson from "./abi/VaultV2.json";
+import vaultV3AbiJson from "./abi/VaultV3.json";
 
 const gateAbi = gateAbiJson as Abi;
 const vaultV1Abi = vaultV1AbiJson as Abi;
 const vaultV2Abi = vaultV2AbiJson as Abi;
+const vaultV3Abi = vaultV3AbiJson as Abi;
 
 const REQUIRED_APPROVALS = 2;
 
@@ -54,6 +57,7 @@ const proxyAbi = parseAbi([
 const simulationAbi = [
   ...gateAbi,
   ...vaultV2Abi.filter((item) => item.type === "error"),
+  ...vaultV3Abi.filter((item) => item.type === "error"),
 ] as Abi;
 
 
@@ -100,13 +104,22 @@ function describeError(err: unknown): string {
 function describeCall(data: `0x${string}`): string {
   try {
     const { functionName, args } = decodeFunctionData({
-      abi: vaultV2Abi,
+      abi: vaultV3Abi,
       data,
     });
 
     return `${functionName}(${(args ?? []).map(String).join(", ")})`;
   } catch {
-    return "Unknown function: inspect the raw data";
+    try {
+      const { functionName, args } = decodeFunctionData({
+        abi: vaultV2Abi,
+        data,
+      });
+
+      return `${functionName}(${(args ?? []).map(String).join(", ")})`;
+    } catch {
+      return "Unknown function: inspect the raw data";
+    }
   }
 }
 
@@ -157,6 +170,7 @@ type DashboardData = {
   vaultOwner: Address | null;
   vaultValue: string | null;
   featureValue: string | null;
+  v3FeatureValue: string | null;
 };
 
 const EMPTY_DASHBOARD: DashboardData = {
@@ -169,6 +183,7 @@ const EMPTY_DASHBOARD: DashboardData = {
   vaultOwner: null,
   vaultValue: null,
   featureValue: null,
+  v3FeatureValue: null,
 };
 
 function shortAddress(address?: string | null) {
@@ -462,9 +477,16 @@ export default function Home() {
         functionName: "upgradeGateImplementation",
       });
 
-      let featureValue: string | null = null;
+         let featureValue: string | null = null;
+      let v3FeatureValue: string | null = null;
 
-      if (implementation.toLowerCase() === VAULT_V2_ADDRESS.toLowerCase()) {
+      const isV2 =
+        implementation.toLowerCase() === VAULT_V2_ADDRESS.toLowerCase();
+
+      const isV3 =
+        implementation.toLowerCase() === VAULT_V3_ADDRESS.toLowerCase();
+
+      if (isV2 || isV3) {
         const result = await publicClient.readContract({
           address: PROXY_ADDRESS,
           abi: vaultV2Abi,
@@ -472,6 +494,16 @@ export default function Home() {
         });
 
         featureValue = (result as bigint).toString();
+      }
+
+      if (isV3) {
+        const result = await publicClient.readContract({
+          address: PROXY_ADDRESS,
+          abi: vaultV3Abi,
+          functionName: "v3FeatureValue",
+        });
+
+        v3FeatureValue = (result as bigint).toString();
       }
 
       const latestProposalId = Number(nextProposalId);
@@ -550,6 +582,7 @@ export default function Home() {
         vaultOwner: vaultOwnerResult as Address,
         vaultValue: (vaultValueResult as bigint).toString(),
         featureValue,
+        v3FeatureValue,
       });
 
       setProposals(loadedProposals.reverse());
@@ -695,6 +728,20 @@ export default function Home() {
 
     await performTransaction("Propose upgrade", () =>
       sendToGate("proposeUpgrade", [VAULT_V2_ADDRESS, initData]),
+    );
+  }
+
+  async function handleProposeV3Upgrade() {
+    const v3FeatureValue = 999n;
+
+    const initData = encodeFunctionData({
+      abi: vaultV3Abi,
+      functionName: "initializeV3",
+      args: [v3FeatureValue],
+    });
+
+    await performTransaction("Propose V3 upgrade", () =>
+      sendToGate("proposeUpgrade", [VAULT_V3_ADDRESS, initData]),
     );
   }
 
@@ -988,6 +1035,11 @@ export default function Home() {
               <span>V2 feature value</span>
               <strong>{dashboard.featureValue ?? "Not installed yet"}</strong>
             </div>
+
+            <div className="detail-row">
+              <span>V3 feature value</span>
+              <strong>{dashboard.v3FeatureValue ?? "Not installed yet"}</strong>
+            </div>
           </div>
         </div>
 
@@ -1041,11 +1093,50 @@ export default function Home() {
             <span className="role-label">Administrator</span>
           </div>
 
-          {dashboard.featureValue !== null ? (
+          {dashboard.v3FeatureValue !== null ? (
             <div className="form-help">
-              V2 is already installed. Its initializer can only run once, so
-              another V2 proposal cannot be executed.
+              V3 is already installed. Its initializer can only run once.
             </div>
+          ) : dashboard.featureValue !== null ? (
+            <>
+              <div className="form-grid">
+                <label className="form-field">
+                  <span>Implementation (VaultV3)</span>
+                  <input
+                    className="field-input"
+                    value={VAULT_V3_ADDRESS}
+                    readOnly
+                  />
+                </label>
+
+                <label className="form-field">
+                  <span>V3 initial feature value</span>
+                  <input
+                    className="field-input"
+                    value="999"
+                    readOnly
+                  />
+                </label>
+              </div>
+
+              <div className="form-help">
+                This proposal initializes the V3 feature with value 999.
+                Reviewers approve the exact implementation and initialization
+                data before the administrator can execute it.
+              </div>
+
+              <button
+                className="button-primary"
+                disabled={
+                  !isConnected || !isCorrectNetwork || busyAction !== null
+                }
+                onClick={() => void handleProposeV3Upgrade()}
+              >
+                {busyAction === "Propose V3 upgrade"
+                  ? "Submitting..."
+                  : "Submit V3 proposal"}
+              </button>
+            </>
           ) : (
             <>
               <div className="form-grid">
@@ -1183,14 +1274,16 @@ export default function Home() {
                   </div>
 
                   <div>
-                    <span>Call that will run</span>
-                    <code>
-                      {proposal.implementation.toLowerCase() ===
-                      VAULT_V2_ADDRESS.toLowerCase()
-                        ? describeCall(proposal.callData)
-                        : "Not decoded: unknown implementation"}
-                    </code>
-                  </div>
+                      <span>Call that will run</span>
+                        <code>
+                           {[
+      VAULT_V2_ADDRESS.toLowerCase(),
+      VAULT_V3_ADDRESS.toLowerCase(),
+    ].includes(proposal.implementation.toLowerCase())
+      ? describeCall(proposal.callData)
+      : "Not decoded: unknown implementation"}
+  </code>
+</div>
 
                   <div>
                     <span>Raw call data</span>
@@ -1200,13 +1293,15 @@ export default function Home() {
                   </div>
                 </div>
 
-                {proposal.implementation.toLowerCase() !==
-                  VAULT_V2_ADDRESS.toLowerCase() && (
-                  <div className="proposal-note">
-                    Warning: this is not the known VaultV2 address. Review its
-                    code and raw call data before voting.
-                  </div>
-                )}
+                {![
+  VAULT_V2_ADDRESS.toLowerCase(),
+  VAULT_V3_ADDRESS.toLowerCase(),
+].includes(proposal.implementation.toLowerCase()) && (
+  <div className="proposal-note">
+    Warning: this is not a recognized implementation address. Review its
+    code and raw call data before voting.
+  </div>
+)}
 
                 <div className="proposal-reviewers">
                   <strong>Reviewer decisions</strong>
