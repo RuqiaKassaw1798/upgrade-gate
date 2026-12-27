@@ -9,5 +9,6 @@ test:
 
 storage-check:
 	./scripts/check-storage-layout.sh VaultV1 VaultV2
+	./scripts/check-storage-layout.sh VaultV2 VaultV3
 
 check: build storage-check test
