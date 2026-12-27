@@ -2,433 +2,262 @@
 
 **A reviewer-approved smart contract upgrade authorization system.**
 
-UpgradeGate is a Solidity smart contract upgrade authorization system that requires approval from multiple reviewers before an upgradeable contract can change its implementation.
+[**Live Demo: https://upgrade-gate-six.vercel.app**](https://upgrade-gate-six.vercel.app)
 
-It uses a 2-of-3 reviewer approval model. Every approval is bound to the exact proposed implementation, its bytecode hash, and its initialization data.
+> **Project status:** Educational security prototype deployed on Ethereum Sepolia. Not production-ready and not independently audited.
 
-> **Project status:** Educational security prototype. Not production-ready and not independently audited.
+## Live Demo
 
-## Table of Contents
+**Try UpgradeGate:** [https://upgrade-gate-six.vercel.app](https://upgrade-gate-six.vercel.app)
 
-- [Overview](#overview)
-- [Key Features](#key-features)
-- [Architecture](#architecture)
-- [Upgrade Authorization Process](#upgrade-authorization-process)
-- [Proposal Lifecycle](#proposal-lifecycle)
-- [Security Design](#security-design)
-- [Security Limitations](#security-limitations)
-- [Project Structure](#project-structure)
-- [Requirements](#requirements)
-- [Installation](#installation)
-- [Running Tests](#running-tests)
-- [Storage Layout Validation](#storage-layout-validation)
-- [OpenZeppelin Upgrade Validation](#openzeppelin-upgrade-validation)
-- [Demonstration](#demonstration)
-- [Known Limitations](#known-limitations)
-- [Future Improvements](#future-improvements)
-- [License](#license)
+The frontend is deployed on Vercel and connects to the UpgradeGate contracts on Ethereum Sepolia.
+
+- **Network:** Ethereum Sepolia
+- **Chain ID:** `11155111`
+- **Demo:** Connect MetaMask to inspect proposals, reviewer approvals, contract versions and upgrade status.
+
+> This is an educational prototype. Use Sepolia test ETH only. Do not use real assets.
 
 ## Overview
 
-Upgradeable smart contracts allow developers to replace implementation logic while preserving the contract's existing state.
+UpgradeGate requires approval from at least two of three reviewer keys before an upgradeable contract can change its implementation through the gate. Every approval is tied to one proposal, which fixes the implementation address, its bytecode hash and its initialization data.
 
-However, an unauthorized or poorly reviewed implementation upgrade can introduce serious security risks.
+Upgradeable smart contracts let developers replace implementation logic while keeping the contract's state. A poorly reviewed upgrade can introduce serious security risks.
 
-UpgradeGate addresses this problem by introducing a separate authorization layer between the administrator and the proxy's upgrade mechanism.
-
-The administrator proposes an implementation, but cannot execute it without approval from at least two of the three configured reviewer keys.
-
-The system records proposals, approvals, rejections, cancellations, and successful upgrades through on-chain events.
-
-**Core principle:** An administrator may propose an upgrade, but reviewers must approve the exact proposed implementation before the upgrade can be executed through the gate.
+UpgradeGate adds an authorization layer between the administrator and the proxy's upgrade mechanism. The administrator proposes an implementation but cannot execute it without reviewer approval.
 
 ## Key Features
 
-- Three separately configured reviewer keys.
-- 2-of-3 approval threshold.
-- Implementation address and bytecode hash binding.
-- Initialization data hash binding.
-- Explicit proposal IDs to prevent proposal substitution.
-- Proposal-specific approval and rejection tracking.
-- Two-reviewer rejection threshold.
-- Two-reviewer cancellation mechanism.
-- Latest-approved-proposal policy.
-- Stale proposal protection using upgrade version tracking.
-- Reentrancy protection around sensitive operations.
-- Atomic upgrade execution.
-- Event-based audit trail.
-- Storage layout validation tooling.
+- 2-of-3 reviewer approval, with explicit proposal IDs.
+- Implementation address, bytecode hash and initialization data binding.
+- Two-reviewer rejection and cancellation.
+- Latest-approved-proposal policy and upgrade version tracking.
+- Reentrancy protection, atomic execution and an event-based audit trail.
+- V1 → V2 → V3 upgrade demonstration.
+- Storage layout checking script.
+- Next.js frontend with MetaMask, running on Sepolia.
 
 ## Architecture
 
-UpgradeGate uses OpenZeppelin's Transparent Upgradeable Proxy architecture.
+UpgradeGate uses OpenZeppelin's Transparent Upgradeable Proxy.
 
 ```text
-                 Administrator
-                       |
-                       v
-                  UpgradeGate
-                       |
-             +---------+---------+
-             |                   |
-             v                   v
-       Proposal System      Reviewer System
-             |                   |
-             |              2-of-3 Approval
-             |                   |
-             +---------+---------+
-                       |
-                       v
-                  ProxyAdmin
-                       |
-                       v
-              Transparent Proxy
-                       |
-                       v
-               Implementation
+Administrator ──propose / execute──> UpgradeGate <──approve / reject / cancel── Reviewers
+                                         │
+                                         │ owns
+                                         v
+                                     ProxyAdmin
+                                         │ upgrades
+                                         v
+                                  Transparent Proxy ──delegatecall──> V1 / V2 / V3
 ```
 
-### Main components
+| Component | Role |
+|---|---|
+| `UpgradeGate` | Manages proposals, reviewer decisions, versions and execution |
+| `UpgradeGateProxy` | Transparent proxy with read-only admin and implementation accessors |
+| `ProxyAdmin` | Performs upgrades; owned by UpgradeGate |
+| `VaultV1` | Stores an owner and a value |
+| `VaultV2` | Adds `featureValue` |
+| `VaultV3` | Adds `v3FeatureValue` |
 
-**UpgradeGate**
-
-The authorization contract. It manages proposals, reviewer decisions, version tracking, and execution authorization.
-
-**UpgradeGateProxy**
-
-A TransparentUpgradeableProxy-based proxy that exposes read-only accessors for its actual ProxyAdmin and implementation addresses.
-
-**ProxyAdmin**
-
-The OpenZeppelin administrative contract responsible for performing authorized implementation upgrades. Its owner is UpgradeGate rather than an externally owned account.
-
-**VaultV1 and VaultV2**
-
-Example implementations used to demonstrate upgrades and storage preservation.
-
-## Upgrade Authorization Process
+## Upgrade Process
 
 1. The administrator proposes a new implementation.
-2. UpgradeGate records the implementation address, bytecode hash, initialization data hash, and base version.
-3. Reviewers inspect the proposed implementation.
-4. Reviewers approve or reject the proposal using its explicit proposal ID.
-5. Two approvals make the proposal eligible for execution.
-6. The administrator executes the approved proposal.
-7. UpgradeGate performs the upgrade through ProxyAdmin.
-8. The proxy begins executing the new implementation while retaining its existing storage.
-
-Approvals are bound to a specific proposal. Changing the proposed implementation or initialization data cannot reuse approvals from an earlier proposal.
+2. UpgradeGate records the address, bytecode hash, initialization data and current version.
+3. Reviewers inspect the proposal and approve or reject its ID.
+4. Two approvals make it eligible.
+5. The administrator executes it.
+6. UpgradeGate upgrades the proxy through ProxyAdmin. Existing storage stays in the proxy.
 
 ## Proposal Lifecycle
-
-UpgradeGate supports the following proposal outcomes:
 
 | State | Meaning |
 |---|---|
 | Pending | Waiting for reviewer decisions |
 | Approved | Received two approvals |
-| Rejected | Received two rejection votes |
+| Rejected | Received two rejections |
 | Cancelled | Received two cancellation votes |
-| Expired | Superseded by a newer approved proposal |
-| Executed | Upgrade successfully completed |
+| Superseded | A newer proposal has been approved |
+| Stale | Created against an earlier upgrade version |
+| Executed | Upgrade completed |
 
-### Latest-approved-proposal policy
+A newer proposal does not invalidate an older one just by being created. Once the newer one gets its second approval, the older one is superseded. Cancelling the newer one later does not revive it.
 
-A newer proposal does not immediately invalidate an older proposal.
-
-An older approved proposal remains executable while a newer proposal is still pending or rejected.
-
-However, when a newer proposal receives its second approval, the older approved proposal becomes expired.
-
-If the newer proposal is subsequently cancelled, the older expired proposal does not become valid again. The administrator must create a new proposal and obtain fresh approvals.
-
-### Cancellation
-
-Any two reviewers can permanently cancel an eligible proposal before execution.
-
-Cancellation is proposal-specific. A reviewer cannot cast multiple cancellation votes for the same proposal.
-
-An approved proposal can be cancelled, but it cannot be rejected after reaching the approval threshold.
+Any two reviewers can cancel an eligible proposal before execution. An approved proposal can be cancelled but not rejected.
 
 ## Security Design
 
-### 1. Reviewer authorization
-
-Only the three configured reviewer addresses can approve, reject, or cancel proposals.
-
-Two approvals are required before execution.
-
-### 2. Implementation binding
-
-Each proposal records:
-
-- Implementation address.
-- Implementation bytecode hash.
-- Initialization data hash.
-
-This prevents approvals from being reused for a different implementation or initialization payload.
-
-### 3. Explicit proposal IDs
-
-Reviewer functions require an explicit proposal ID.
-
-This prevents a reviewer from accidentally approving whichever proposal happens to be active when their transaction executes.
-
-### 4. Version tracking
-
-Each proposal records the upgrade version on which it was based.
-
-After a successful upgrade, the version increments. Proposals based on an older version become stale and cannot execute.
-
-### 5. Atomic execution
-
-The gate updates its execution state before calling the external upgrade mechanism.
-
-If the upgrade or initialization call reverts, the entire transaction reverts, including the state changes and emitted events.
-
-### 6. Proxy administration
-
-The ProxyAdmin owner is UpgradeGate.
-
-The administrator and vault owner cannot directly execute upgrades through ProxyAdmin.
+1. **Reviewer authorization:** Only the three configured addresses can approve, reject or cancel.
+2. **Implementation binding:** Approvals cannot be reused for a different implementation or payload.
+3. **Explicit proposal IDs:** A reviewer cannot accidentally vote on a newer proposal.
+4. **Version tracking:** Proposals made against an older version cannot execute.
+5. **Atomic execution:** If the upgrade or initialization reverts, every state change is rolled back.
+6. **EIP-7702 rejection:** Delegated accounts are refused as implementations, because their key holder can change the code later.
+7. **Proxy administration:** The administrator and vault owner cannot upgrade through ProxyAdmin directly.
 
 ## Security Limitations
 
-**Approved implementations are fully trusted.**
+**Approved implementations are fully trusted.** They run through `delegatecall` and can write to proxy storage, including the ERC1967 implementation slot. A malicious implementation could upgrade the proxy by itself, without a proposal or approvals. UpgradeGate therefore does **not** guarantee that every implementation change passes through the gate.
 
-UpgradeGate controls implementation changes through the ProxyAdmin authorization route. However, implementation code executes through `delegatecall` and can modify proxy storage, including the ERC1967 implementation slot.
+- The first implementation is chosen by the administrator without reviewer approval.
+- Two dishonest or compromised reviewers can approve a malicious implementation.
+- Administrator and reviewer keys cannot be replaced.
+- Approvals do not expire.
+- Storage compatibility is checked separately, not enforced on-chain.
+- A matching bytecode hash does not prove that code is safe or that its behavior cannot change.
+- No independent security audit.
 
-Consequently, a malicious or compromised approved implementation could include its own upgrade mechanism and replace the proxy's implementation without creating a new proposal or obtaining additional reviewer approvals.
+**Do not use this to secure production assets.**
 
-This means UpgradeGate does not guarantee that every implementation change passes through its approval process.
+## Sepolia Deployment
 
-Reviewers must inspect proposed implementations for unauthorized upgrade mechanisms before approving them.
+Chain ID: `11155111`
 
-Other important limitations:
+RPC: `https://ethereum-sepolia-rpc.publicnode.com`
 
-- The administrator and reviewer keys cannot currently be replaced.
-- Reviewer approvals do not expire.
-- The initial implementation is selected by the administrator without reviewer approval.
-- Storage compatibility validation is performed separately and is not enforced by UpgradeGate.
-- Two compromised or dishonest reviewers can approve a malicious implementation.
-- The system does not prove that approved code is safe.
-- The project has not undergone an independent security audit.
+| Contract | Address |
+|---|---|
+| UpgradeGate | `0xa2e8792775De0EE93346D5f609E40E09AF5C8ca9` |
+| Proxy | `0x25D5c2f9bC43c82D9Bb3fc459ae7a9fBf4C2c769` |
+| ProxyAdmin | `0x829110DB9Bb0a3654234E5f4723F9BB7388dc168` |
+| VaultV1 | `0xE7038670f2Cbaf83537d3ebc44a87Edf5875E5be` |
+| VaultV2 | `0xbc46F6deE2dBc3c056c9C814056Ded00E0Fe1970` |
+| VaultV3 | `0xe93034a96177007624709c3FCA6ee924288296D2` |
 
-**This project demonstrates an upgrade authorization model. It should not be used to secure production assets.**
+### Public Roles
 
-## Project Structure
+| Role | Public Address |
+|---|---|
+| Administrator | `0x6509a02a09afBEA76Fb1c515BEc09BF9b1b9f1DC` |
+| Reviewer 1 | `0x83aC61A61Fb467ACf70a5EC3a7Ca83B3e26255e0` |
+| Reviewer 2 | `0x7dCf945F3De4f7F33d10D3B4f640359BCdB6fbf1` |
+| Reviewer 3 | `0x10dEcaEe74c2904E0e0a9E314c12F7b3112270ea` |
 
-```text
-upgrade-gate/
-├── src/
-│   ├── UpgradeGate.sol
-│   ├── UpgradeGateProxy.sol
-│   ├── VaultV1.sol
-│   ├── VaultV2.sol
-│   └── VaultV2Bad.sol
-├── test/
-│   ├── Probe.t.sol
-│   ├── UpgradeGate.t.sol
-│   ├── UpgradeGateSecurity.t.sol
-│   └── Demo.t.sol
-├── scripts/
-│   └── check-storage-layout.sh
-├── .github/
-│   └── workflows/
-│       └── test.yml
-├── lib/
-├── foundry.toml
-├── Makefile
-└── README.md
-```
+Never publish private keys or recovery phrases.
 
 ## Requirements
 
-- Linux or Windows with WSL.
-- Git.
-- Foundry (Forge).
-- Solidity compiler compatible with `^0.8.24`.
-- Node.js and npm (for OpenZeppelin validation).
-- Bash.
-- jq.
-- unzip and zip (for archive management).
+- Linux, or Windows with WSL
+- Git, Foundry, Node.js and npm, Bash, jq
+- MetaMask with Sepolia enabled
 
 ## Installation
-
-Clone the repository:
 
 ```bash
 git clone --recursive https://github.com/RuqiaKassaw1798/upgrade-gate.git
 cd upgrade-gate
+forge build
 ```
 
-If submodules were not initialized during cloning:
+If the libraries are missing, run:
 
 ```bash
 git submodule update --init --recursive
 ```
 
-Install the OpenZeppelin dependencies if setting up the project from scratch:
+## Frontend
 
-```bash
-forge install OpenZeppelin/openzeppelin-contracts@v5.7.0
-forge install OpenZeppelin/openzeppelin-contracts-upgradeable@v5.7.0
+The dashboard shows roles, deployment details, proposals, call data and feature values. It also lets authorized users propose, approve, reject, cancel and execute upgrades.
+
+Create `web/.env.local` with these public values:
+
+```env
+NEXT_PUBLIC_NETWORK=sepolia
+NEXT_PUBLIC_RPC_URL=https://ethereum-sepolia-rpc.publicnode.com
+NEXT_PUBLIC_GATE_ADDRESS=0xa2e8792775De0EE93346D5f609E40E09AF5C8ca9
+NEXT_PUBLIC_PROXY_ADDRESS=0x25D5c2f9bC43c82D9Bb3fc459ae7a9fBf4C2c769
+NEXT_PUBLIC_VAULT_V2_ADDRESS=0xbc46F6deE2dBc3c056c9C814056Ded00E0Fe1970
+NEXT_PUBLIC_VAULT_V3_ADDRESS=0xe93034a96177007624709c3FCA6ee924288296D2
 ```
 
-Install Foundry if it is not already installed:
+Then:
 
 ```bash
-curl -L https://foundry.paradigm.xyz | bash
-foundryup
+cd web
+npm install
+npm run dev
 ```
 
-Build the project:
+Open `http://localhost:3000`.
 
-```bash
-forge build
-```
+Never put a private key in this file.
 
-## Running Tests
-
-Run the complete test suite:
+## Tests
 
 ```bash
 forge test -vv
-```
-
-Run the demonstration test separately:
-
-```bash
-forge test --match-path test/Demo.t.sol -vv
-```
-
-Check formatting:
-
-```bash
 forge fmt --check
-```
-
-The project Makefile provides a combined verification command:
-
-```bash
 make check
 ```
 
-This runs:
+`make check` compiles, checks V1 → V2 storage and runs all tests.
 
-1. Solidity compilation.
-2. Storage layout compatibility checking.
-3. The complete Foundry test suite.
+Latest recorded result: **41 passed, 0 failed, 0 skipped.**
 
 ## Storage Layout Validation
 
-Upgradeable contracts must preserve storage compatibility between implementation versions.
-
-The project includes a storage layout checking script:
-
 ```bash
 ./scripts/check-storage-layout.sh VaultV1 VaultV2
-```
-
-Expected result:
-
-```text
-PASS: VaultV2 keeps the storage layout of VaultV1
-```
-
-The intentionally incompatible `VaultV2Bad` implementation can be used to demonstrate detection of a storage layout change:
-
-```bash
+./scripts/check-storage-layout.sh VaultV2 VaultV3
 ./scripts/check-storage-layout.sh VaultV1 VaultV2Bad
 ```
 
-Expected result:
+Expected results:
 
-```text
-FAIL: VaultV2Bad changes the storage layout of VaultV1
-```
+- V1 → V2: PASS
+- V2 → V3: PASS
+- V1 → VaultV2Bad: FAIL (intentionally incompatible)
 
-The checker is a basic compatibility check. It is not a complete validator for every possible Solidity storage structure.
-
-## OpenZeppelin Upgrade Validation
-
-The project also uses OpenZeppelin's upgrade validation tooling.
-
-Build with storage layout output:
-
-```bash
-forge clean
-forge build
-```
-
-Run the pinned validator:
-
-```bash
-npx @openzeppelin/upgrades-core@1.48.0 validate out/build-info --contract VaultV2 --reference VaultV1
-```
-
-Expected result:
-
-```text
-SUCCESS
-```
-
-This validation is performed separately from the on-chain authorization mechanism.
+This is a basic check, not a complete validator for every Solidity storage structure.
 
 ## Demonstration
 
-The demonstration test walks through a complete upgrade:
-
-1. Deploy VaultV1 behind the proxy.
-2. Store a value in VaultV1.
-3. Propose VaultV2.
-4. Obtain the first reviewer approval.
-5. Verify that execution fails with only one approval.
-6. Obtain the second reviewer approval.
-7. Execute the upgrade.
-8. Verify that the original stored value and owner are preserved.
-9. Verify that the V2 feature is initialized.
-
-Run:
+Run the local demonstration tests:
 
 ```bash
 forge test --match-path test/Demo.t.sol -vv
 ```
 
-## Known Limitations
+The two tests show V1 → V2 and V2 → V3. Each confirms that one approval is not enough, two approvals allow execution, earlier data is preserved and the new feature is initialized.
 
-UpgradeGate is an educational prototype, not a production governance system.
+The V3 feature value is `999`.
 
-It does not currently provide:
+### Live Sepolia Demonstration
 
-- Reviewer or administrator key rotation.
-- Approval expiration or time locks.
-- Automatic storage layout enforcement.
-- Protection against malicious behavior inside approved implementation code.
-- Independent security audit assurance.
-- Automated deployment scripts.
+The V3 proposal has already been created on Sepolia. If it is still pending, the demonstration can follow this sequence:
+
+1. Connect the administrator and show the current version.
+2. Inspect the existing V3 proposal.
+3. Approve with Reviewer 1, then Reviewer 2.
+4. Switch to the administrator and execute.
+5. Refresh and confirm version 3 and V3 value `999`.
+
+If the proposal has already been executed, show the dashboard at version 3 and the Etherscan transaction history instead.
+
+Each transaction needs Sepolia test ETH.
+
+## Project Structure
+
+```text
+upgrade-gate/
+├── src/       UpgradeGate, UpgradeGateProxy, VaultV1, VaultV2, VaultV3, VaultV2Bad
+├── test/      UpgradeGate, UpgradeGateSecurity, Audit, Probe, Demo
+├── script/    Deploy, DeployV3, ProposeV3
+├── scripts/   check-storage-layout.sh
+├── web/app/   page.tsx, contracts.ts, providers.tsx, abi/
+├── foundry.toml
+├── Makefile
+└── README.md
+```
 
 ## Future Improvements
 
-Possible future work includes:
-
-- Reviewer and administrator key rotation.
-- Time-based approval expiration.
-- Stronger protection against implementation-level upgrade bypasses.
-- Automated storage layout validation in CI.
-- Deployment and verification scripts.
-- Independent security auditing.
+- Key rotation and approval expiry.
+- Stronger protection against implementation-level bypasses.
+- Automated storage validation for every upgrade.
+- Independent security audit.
 
 ## License
 
-This project is intended to be released under the MIT License.
-
-See the `LICENSE` file in the repository.
-
----
-
-**Repository:** https://github.com/RuqiaKassaw1798/upgrade-gate
-
-**Project:** UpgradeGate
-
-**Status:** Educational security prototype
+MIT. See [LICENSE](LICENSE).
